@@ -14,7 +14,7 @@ for (const [url, expected] of URL_TABLE) {
 }
 test('ASIN extraction', () => {
   const g = (u) => { const x = new URL(u); return asinFromUrl(x.hostname, x.pathname, x.search); };
-  assert.equal(g('https://www.amazon.in/Tata-Simply-Better/dp/B0DJW59678/ref=sr_1_1_sspa?th=1'), 'B0DJW59678');
+  assert.equal(g('https://www.amazon.in/Tata-Simply-Better/dp/B0SYNTH099/ref=sr_1_1_sspa?th=1'), 'B0SYNTH099');
   assert.equal(g('https://www.amazon.in/exec/obidos/ASIN/B0SYNTH001/tag'), 'B0SYNTH001');
   assert.equal(g('https://www.amazon.in/gp/product?asin=B0SYNTH003'), 'B0SYNTH003');
   assert.equal(g('https://www.amazon.in/dp/0123456789'), '0123456789');
