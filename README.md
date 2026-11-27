@@ -3,6 +3,8 @@ A browser extension for Chrome and Edge. On an Amazon.in product page it reads t
 Example: `Possible mismatch: label says 'No Added Sugar', ingredients list 'jaggery'. Check the pack photo.`
 **Nothing is sent anywhere.** No account, no server, no telemetry. The only network requests the extension makes are downloads of the product's own pack images from Amazon's image server, to read them on your computer (see Privacy).
 Results of running the same rules over Indian products in Open Food Facts: <https://anirudhkaushik0211.github.io/ClaimCheck-audit/>
+## What's new in 0.3.1
+- **Clearer panel: verdict first, unverifiable items grouped.** Each claim shows one headline (the strongest real result). Claims that can only be "Cannot check" (organic, traditional, lab-only claims, nutrient claims with no value) sit in a collapsed "Not checkable from page text" group that remembers its state. Rule text and citation are under "Why / rule used". The badge now reads, for example, "1 possible mismatch", "2 notes", "✓ 3 checks passed" or "Nothing checkable".
 ## What's new in 0.3.0
 - **Vegan, natural / pure / fresh and organic claims** are now checked. A vegan claim next to an animal-derived ingredient, a composite food called "natural" and a compound food called "pure" are shown as an "Apparent inconsistency", with a reminder that the pack may explain it. Organic claims always show "Cannot check" (certification is not visible in page text). See "What it checks" and "Limits".
 ## What's new in 0.2.1

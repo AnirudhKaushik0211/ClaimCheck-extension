@@ -18,7 +18,7 @@ const RULES_SHA = JSON.parse(readFileSync(new URL('../src/vendor/rules.SOURCE.js
 test('B0SYNTH001 (claim injected): possible mismatch sentence with highlighted words', () => {
   const r = runContent(withClaim('B0SYNTH001', 'No Added Sugar'), pageUrl('B0SYNTH001'));
   assert.ok(r.host, 'host exists');
-  assert.equal(pill(r.shadow).textContent, 'ClaimCheck: possible mismatch (1)');
+  assert.equal(pill(r.shadow).textContent, 'ClaimCheck: 1 possible mismatch');
   const first = r.shadow.querySelector('p.msg');
   assert.match(first.textContent, /^Possible mismatch: label says 'No Added Sugar', ingredients list '.*Date Syrup.*', '.*Jaggery.*'.* Check the pack photo\.$/);
   assert.ok(marks(first).includes('Date Syrup') && marks(first).includes('Jaggery'));
@@ -48,7 +48,7 @@ test('protein rule shows the Schedule I citation, the RDA assumption and why 46 
 });
 test('sweetener Info note is rendered, names the sweetener, is not a mismatch and has no Wrong flag? button', () => {
   const r = runContent(syntheticHtml('sweetener'), pageUrl());
-  assert.equal(pill(r.shadow).textContent, 'ClaimCheck: info (1)');
+  assert.equal(pill(r.shadow).textContent, 'ClaimCheck: ✓ 1 check passed');
   assert.notEqual(pill(r.shadow).getAttribute('data-cc-top'), 'mismatch');
   const m = msgs(r.shadow);
   assert.ok(m.includes("Info: label says 'Zero Sugar'. Contains sucralose (a sweetener, not a sugar; compliant). Contains maltitol (a sweetener, not a sugar; compliant)."), m.join(' | '));
@@ -64,7 +64,7 @@ test('nutrient claim mismatch and Cannot check render with the values or reason'
   const m = msgs(r.shadow);
   assert.ok(m.includes("Possible mismatch: label says 'Low Fat', page shows fat 30 g per 100 g (needs at most 3 g). Check the pack photo."), m.join(' | '));
   assert.ok(m.includes('Cannot check from label text: needs a count of colony forming units (CFU) per recommended daily serving, a lab test.'));
-  assert.equal(pill(r.shadow).textContent, 'ClaimCheck: possible mismatch (1)');
+  assert.equal(pill(r.shadow).textContent, 'ClaimCheck: 1 possible mismatch');
 });test('ingredients footer shows source and highlights matched words; footer names rules commit', () => {
   const r = runContent(withClaim('B0SYNTH001', 'No Added Sugar'), pageUrl('B0SYNTH001'));
   const det = [...r.shadow.querySelectorAll('details')].find((d) => /Ingredients text read from this page/.test(d.textContent));
@@ -76,7 +76,7 @@ test('nutrient claim mismatch and Cannot check render with the values or reason'
 });
 test('B0SYNTH002 synthetic page ("No Refined Sugar" and "Lactose Free" in the title): never a mismatch, "No Refined Sugar" shows nothing, lactose is Cannot check', () => {
   const r = runContent(amazonHtml('B0SYNTH002'), pageUrl('B0SYNTH002'));
-  assert.equal(pill(r.shadow).textContent, 'ClaimCheck: cannot check');
+  assert.equal(pill(r.shadow).textContent, 'ClaimCheck: Nothing checkable');
   assert.equal(r.shadow.querySelectorAll('.block.mismatch').length, 0);
   assert.deepEqual(msgs(r.shadow), ['Cannot check: nutrition not on page', 'Cannot check from label text: lactose must not exceed 0.1 per cent., a lab test.']);
   assert.ok(!/refined/i.test(msgs(r.shadow).join(' ')));
@@ -101,16 +101,16 @@ test('B0SYNTH003 high protein cases', () => {
 });
 test('B0SYNTH004 and B0SYNTH005: claim detected from the title', () => {
   const k = runContent(amazonHtml('B0SYNTH004'), pageUrl('B0SYNTH004'));
-  assert.equal(pill(k.shadow).textContent, 'ClaimCheck: note (1)');
+  assert.equal(pill(k.shadow).textContent, 'ClaimCheck: 1 note');
   assert.match(k.shadow.querySelector('p.msg').textContent, /^Note: label says '0% Added Sugar'\. The page text does not show the statement "CONTAINS NATURALLY OCCURRING SUGARS"/);
   assert.ok(!/RAISINS/.test(k.shadow.textContent.split('Rule used')[0]), 'whole dried fruit is not listed as a concern');
   const b = runContent(amazonHtml('B0SYNTH005'), pageUrl('B0SYNTH005'));
-  assert.equal(pill(b.shadow).textContent, 'ClaimCheck: note (1)');
+  assert.equal(pill(b.shadow).textContent, 'ClaimCheck: 1 note');
   assert.ok(msgs(b.shadow).some((m) => /^No conflict found: label says 'no artificial preservatives'/.test(m)));
 });
 test('no ingredients: "No ingredients text on this page" state', () => {
   const r = runContent(syntheticHtml('no-ingredients'), pageUrl());
-  assert.equal(pill(r.shadow).textContent, 'ClaimCheck: cannot check');
+  assert.equal(pill(r.shadow).textContent, 'ClaimCheck: Nothing checkable');
   assert.match(r.shadow.querySelector('p.msg').textContent, /^Cannot check: no ingredients text on this page/);
   assert.ok(r.shadow.textContent.includes('No ingredients text on this page'));
 });

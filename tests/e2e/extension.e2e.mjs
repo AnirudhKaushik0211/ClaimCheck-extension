@@ -58,6 +58,8 @@ async function makeBottlePng(ctx, lines, { font = 'bold 17px Arial', lineH = 26 
 const BOTTLE_LINES = ['Ingredients: Cold Pressed Example Oil', 'Store in a dry place.', 'Nutritional Information', 'Per 100 g', 'Energy 900 kcal', 'Total Fat 100 g', 'Saturated Fat 12.1 g', 'Trans fat 0 g', 'Cholesterol 0 mg', 'Sodium 0.5 mg'];
 const oilPage = (asin, img) => `<!doctype html><html><body><span id="productTitle">Example Cold Pressed Sunflower Oil 1 L ${asin}</span>${gallery(img)}<table id="productDetails_techSpec_section_1"><tr><th>Specialty</th><td>Trans Fat Free, Cholesterol Free</td></tr></table><div id="important-information"><h4>Ingredients:</h4><p>Cold Pressed Example Oil</p><h4>Legal Disclaimer:</h4><p>x</p></div></body></html>`;
 const juicePage = (asin, img) => `<!doctype html><html><body><span id="productTitle">Example Juice No Added Sugar ${asin}</span>${gallery(img)}<div id="important-information"><h4>Ingredients:</h4><p>Water, apple pulp, milk solids.</p><h4>Legal Disclaimer:</h4><p>x</p></div></body></html>`;
+// The Not checkable section remembers its state, so tests open it only when it is closed.
+const expandNotCheckable = async (page) => { const d = page.locator('details.notcheck'); if (!(await d.evaluate((e) => e.open))) await d.locator(':scope > summary').click(); };
 const shadowText = (page) => page.locator('[data-claimcheck="host"]').evaluate((h) => h.shadowRoot.textContent);
 const waitShadow = (page, re) => page.waitForFunction((src) => { const h = document.querySelector('[data-claimcheck="host"]'); return h && new RegExp(src).test(h.shadowRoot.textContent); }, re.source, { timeout: 30000 });
 let loadedAny = 0;
@@ -116,6 +118,7 @@ for (const channel of CHANNELS) {
         '/dp/B0SYNTH050': synthetic('vegan-whey'),
         '/dp/B0SYNTH051': synthetic('natural-muesli'),
         '/dp/B0SYNTH052': synthetic('organic-jaggery'),
+        '/dp/B0SYNTH053': synthetic('vegan-pass'),
         '/dp/B0SYNTH040': navPage('Nav Muesli No Added Sugar'),
         '/dp/B0SYNTH041': navPage('Nav Muesli No Added Sugar'),
         '/gp/buy/spc/handlers/display.html': withClaim(amazon('B0SYNTH001'), 'No Added Sugar'),
@@ -142,13 +145,14 @@ for (const channel of CHANNELS) {
       await page.waitForTimeout(600);
       return page;
     };
+    const resetUiState = async () => { const o = await b.ctx.newPage(); await o.goto(`chrome-extension://${b.id}/options.html`); await o.evaluate(() => new Promise((r) => chrome.storage.local.remove('uiState', r))); await o.close(); };
     const skipIfNotLoaded = (t) => { if (!b) { t.skip('extension not loaded in ' + channel); return true; } return false; };
 
     test('B0SYNTH001 (claim injected): pill, panel and mismatch sentence', async (t) => {
       if (skipIfNotLoaded(t)) return;
       const page = await open('/dp/B0SYNTH001');
       const pill = page.locator('button.pill');
-      assert.equal(await pill.innerText(), 'ClaimCheck: possible mismatch (1)');
+      assert.equal(await pill.innerText(), 'ClaimCheck: 1 possible mismatch');
       await pill.click();
       const msg = await page.locator('p.msg').first().innerText();
       assert.match(msg, /^Possible mismatch: label says 'No Added Sugar', ingredients list '.*Date Syrup.*', '.*Jaggery.*'/);
@@ -163,19 +167,20 @@ for (const channel of CHANNELS) {
       if (skipIfNotLoaded(t)) return;
       const p1 = await open('/dp/B0SYNTH002');
       // 'No Refined Sugar' shows nothing and is never a mismatch; only the 'Lactose Free' title claim shows, as Cannot check
-      assert.equal(await p1.locator('button.pill').innerText(), 'ClaimCheck: cannot check');
+      assert.equal(await p1.locator('button.pill').innerText(), 'ClaimCheck: Nothing checkable');
       assert.equal(await p1.locator('.block.mismatch').count(), 0);
       await p1.locator('button.pill').click();
+      await expandNotCheckable(p1);
       assert.deepEqual(await p1.locator('p.msg').allInnerTexts(), ['Cannot check: nutrition not on page', 'Cannot check from label text: lactose must not exceed 0.1 per cent., a lab test.']);
       const p2 = await open('/dp/B0SYNTH003');
       assert.match(await p2.locator('p.msg').first().innerText(), /label says 'No Added Sugar', ingredients list 'Honey'/);
       const p3 = await open('/dp/B0SYNTH004');
-      assert.equal(await p3.locator('button.pill').innerText(), 'ClaimCheck: note (1)');
+      assert.equal(await p3.locator('button.pill').innerText(), 'ClaimCheck: 1 note');
       const p4 = await open('/dp/B0SYNTH005');
-      assert.equal(await p4.locator('button.pill').innerText(), 'ClaimCheck: note (1)');
+      assert.equal(await p4.locator('button.pill').innerText(), 'ClaimCheck: 1 note');
       // owner decision: a sweetener is an Info note naming it, never a mismatch
       const p5 = await open('/dp/SWEET00000');
-      assert.equal(await p5.locator('button.pill').innerText(), 'ClaimCheck: info (1)');
+      assert.equal(await p5.locator('button.pill').innerText(), 'ClaimCheck: \u2713 1 check passed');
       await p5.locator('button.pill').click();
       assert.match(await p5.locator('.block.info p.msg').innerText(), /Contains sucralose \(a sweetener, not a sugar; compliant\)\. Contains maltitol \(a sweetener, not a sugar; compliant\)/);
       assert.equal(await p5.locator('.block.mismatch').count(), 0);
@@ -195,7 +200,7 @@ for (const channel of CHANNELS) {
       if (skipIfNotLoaded(t)) return;
       for (const path of FORMAT_PATHS) {
         const page = await open(path);
-        assert.match(await page.locator('button.pill').innerText(), /^ClaimCheck: possible mismatch/, path);
+        assert.match(await page.locator('button.pill').innerText(), /^ClaimCheck: 1 possible mismatch/, path);
         await page.close();
       }
     });
@@ -350,7 +355,7 @@ for (const channel of CHANNELS) {
       assert.match(download.suggestedFilename(), /^claimcheck-feedback-\d{4}-\d{2}-\d{2}\.json$/);
       const data = JSON.parse(readFileSync(await download.path(), 'utf8'));
       assert.equal(data.schema, 'claimcheck-feedback/2');
-      assert.equal(data.extensionVersion, '0.3.0');
+      assert.equal(data.extensionVersion, '0.3.1');
       assert.equal(data.rulesSource.source, 'off-claims');
       assert.match(data.rulesSource.commit, /^[0-9a-f]{40}$/);
       assert.equal(data.records.length, 1);
@@ -367,7 +372,7 @@ for (const channel of CHANNELS) {
       if (skipIfNotLoaded(t)) return;
       for (const path of ['/dp/B0SYNTH050', '/dp/B0SYNTH051']) {
         const page = await open(path);
-        assert.match(await page.locator('button.pill').innerText(), /^ClaimCheck: possible mismatch \(1\)$/, path);
+        assert.match(await page.locator('button.pill').innerText(), /^ClaimCheck: 1 possible mismatch$/, path);
         await page.locator('button.pill').click();
         const msg = await page.locator('.block.mismatch p.msg').first().innerText();
         assert.match(msg, /^Apparent inconsistency: label says '/, path);
@@ -380,13 +385,58 @@ for (const channel of CHANNELS) {
       assert.match(await vegan.locator('.block.mismatch p.msg').first().innerText(), /ingredients list 'whey protein concentrate'|ingredients list 'whey'/);
       await vegan.close();
       const org = await open('/dp/B0SYNTH052');
-      assert.equal(await org.locator('button.pill').innerText(), 'ClaimCheck: cannot check');
+      assert.equal(await org.locator('button.pill').innerText(), 'ClaimCheck: Nothing checkable');
       assert.equal(await org.locator('.block.mismatch').count(), 0);
       await org.locator('button.pill').click();
+      await expandNotCheckable(org);
       assert.match(await org.locator('p.msg').first().innerText(), /^Cannot check from page text: organic status rests on certification under NPOP or PGS-India/);
       await org.close();
     });
-    test('network: only www.amazon.in (served from fixtures) and chrome-extension:// pages; nothing blocked', async (t) => {
+    test('panel layout: vegan pass shows a consistent headline and a passed badge; organic-only says Nothing checkable; mismatch says possible mismatch', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      await resetUiState();
+      const ok = await open('/dp/B0SYNTH053');
+      assert.equal(await ok.locator('button.pill').innerText(), 'ClaimCheck: \u2713 1 check passed');
+      await ok.locator('button.pill').click();
+      assert.match(await ok.locator('.group p.msg').first().innerText(), /^No conflict found: label says '100% Vegan'/);
+      assert.equal(await ok.locator('p.unverified').innerText(), 'Not checkable from text: vegan logo, animal testing');
+      assert.equal(await ok.locator('details.rule').first().evaluate((d) => d.open), false);
+      assert.equal(await ok.locator('p.msg', { hasText: 'Cannot check' }).count(), 0, 'no Cannot check headline for a passed claim');
+      await ok.close();
+      const org = await open('/dp/B0SYNTH052');
+      await org.locator('button.pill').click();
+      const section = org.locator('details.notcheck');
+      assert.match(await section.locator(':scope > summary').innerText(), /^Not checkable from page text \(1\)$/);
+      assert.equal(await section.evaluate((d) => d.open), false);
+      assert.equal(await section.locator('p.msg').first().isVisible(), false);
+      await section.locator(':scope > summary').click();
+      assert.equal(await section.locator('p.msg').first().isVisible(), true);
+      await org.waitForTimeout(300);
+      await org.close();
+      await resetUiState();
+      const mm = await open('/dp/B0SYNTH050');
+      assert.match(await mm.locator('button.pill').innerText(), /possible mismatch/);
+      await mm.close();
+    });
+    test('the open state of the Not checkable section is kept in chrome.storage.local', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      await resetUiState();
+      const org = await open('/dp/B0SYNTH052');
+      await org.locator('button.pill').click();
+      await org.locator('details.notcheck > summary').click();
+      await org.waitForTimeout(300);
+      const sw = await b.ctx.newPage();
+      await sw.goto(`chrome-extension://${b.id}/options.html`);
+      assert.deepEqual(await sw.evaluate(() => new Promise((r) => chrome.storage.local.get('uiState', r))), { uiState: { notCheckableOpen: true } });
+      await sw.close();
+      await org.close();
+      const again = await open('/dp/B0SYNTH052');
+      await again.locator('button.pill').click();
+      await again.waitForTimeout(300);
+      assert.equal(await again.locator('details.notcheck').evaluate((d) => d.open), true);
+      await again.close();
+      await resetUiState();
+    });    test('network: only www.amazon.in (served from fixtures) and chrome-extension:// pages; nothing blocked', async (t) => {
       if (skipIfNotLoaded(t)) return;
       const external = requests.filter((u) => !/^(https:\/\/www\.amazon\.in\/|chrome-extension:\/\/|data:|about:|blob:)/.test(u));
       assert.deepEqual(external, [], 'requests to other hosts: ' + external.join(', '));

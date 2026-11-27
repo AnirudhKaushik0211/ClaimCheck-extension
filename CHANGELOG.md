@@ -1,5 +1,11 @@
 # Changelog
-## 0.3.0
+## 0.3.1
+Clearer panel: verdict first, unverifiable items grouped. No change to the rules or to what is flagged.
+### Changed
+- One headline per claim: the strongest real result (possible mismatch or apparent inconsistency, then note, then "No conflict found"). Parts that page text can never settle (the vegan logo, the animal-testing rule, organic certification) are now a small line under the headline, "Not checkable from text: ...", instead of the headline.
+- Panel order: possible mismatches, notes, consistent claims, then two collapsed groups: "Minor notes" (for example "natural antioxidants" on a composite food, or a compliant sweetener) and "Not checkable from page text (N)". The second group holds claims whose only result is "Cannot check" (organic, traditional/original/authentic, lab-only claims, nutrient claims with no value found). It stays collapsed and remembers whether you opened it (stored in chrome.storage.local).
+- The rule text and its citation moved into a collapsed "Why / rule used" line under each claim.
+- The badge shows a summary of the strongest result: "1 possible mismatch", "2 notes", "✓ 3 checks passed", "1 minor note", or "Nothing checkable". It no longer says "cannot check" when any claim has a real result.## 0.3.0
 ### Added
 - Three claim families, read from the title, bullets, product details, description and A+ text like every other claim, and judged from the ingredient text:
   - **Vegan** ("vegan", "100% vegan", "Diet type: Vegan", and "plant-based" as a note only). An animal-derived ingredient (milk, whey, casein, lactose, butter, ghee, cream, cheese, curd, paneer, khoa, egg, honey, beeswax, gelatin, collagen, fish, meat, lard, shellac, carmine, isinglass, lanolin) is an "Apparent inconsistency". A "may contain milk" advisory, INS 471/472, L-cysteine, flavours and vitamin D3 are notes ("could be animal-derived; check with the brand"). Plant items such as cocoa butter, coconut milk and eggplant are not matched. The vegan logo and the animal-testing rule cannot be checked from text. Source: FSS (Vegan Foods) Regulations, 2022, Reg 2(1)(a), 3(2), 3(4), 4(2).

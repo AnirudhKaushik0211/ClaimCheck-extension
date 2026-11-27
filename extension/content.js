@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.3.0","rulesCommit":"5eadd263ff581034a6392aa655d5a4e1b9baa108","rulesSha256":"c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931"});
+const BUILD_INFO = Object.freeze({"version":"0.3.1","rulesCommit":"5eadd263ff581034a6392aa655d5a4e1b9baa108","rulesSha256":"c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931"});
 // ---- vendor/rules ----
 // Rules engine for "label claims vs ingredients". Pure functions only.
 // No imports, no I/O, no DOM, no Node APIs: runs unchanged in Node and in a browser.
@@ -2278,6 +2278,9 @@ const STRINGS = {
   onPage: 'In the page text, not on the pack image:',
   packDiffer: 'Page and pack ingredients differ (read by OCR — check the photo)',
   openImage: 'Open the pack image',
+  why: 'Why / rule used',
+  notCheckable: 'Not checkable from page text',
+  minorNotes: 'Minor notes',
   organicLogo: "FSSAI's organic logo (Jaivik Bharat) is optional on the pack and is not verified here."
 };
 
@@ -2309,7 +2312,10 @@ const CSS = `
 button { font: inherit; cursor: pointer; }
 button:focus-visible, summary:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }
 .pill { background: #fff; color: #1a1a1a; border: 1px solid #5f6368; border-radius: 999px; padding: 5px 12px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
-.pill[data-cc-top="mismatch"] { border-color: #9a3b00; border-width: 2px; }
+.pill[data-cc-top="mismatch"] { border-color: #9a3b00; border-width: 2px; background: #fde7d9; }
+.pill[data-cc-top="note"] { border-color: #0b57d0; border-width: 2px; background: #e8f0fe; }
+.pill[data-cc-top="pass"] { border-color: #1e6b35; background: #eaf6ee; }
+.pill[data-cc-top="minor"], .pill[data-cc-top="nothing"] { border-color: #5f6368; color: #404040; }
 .panel { background: #fff; border: 1px solid #5f6368; border-radius: 8px; padding: 10px 12px; box-shadow: 0 2px 10px rgba(0,0,0,.3); max-height: 70vh; overflow: auto; width: 100%; }
 .panel[hidden] { display: none; }
 .head { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
@@ -2333,6 +2339,9 @@ summary { cursor: pointer; }
 .actions { display: flex; gap: 6px; }
 .group { border-top: 1px solid #c4c7c5; padding-top: 6px; margin-top: 6px; }
 .group .block { border-top: 0; padding: 4px 0; }
+.block.none .sym { background: #eaf6ee; border-color: #1e6b35; color: #14532d; }
+.unverified { font-style: italic; }
+details.notcheck, details.minor { border-top: 1px solid #c4c7c5; padding-top: 6px; margin-top: 6px; }
 .claimhead { font-size: 13px; margin: 0 0 4px; }
 .alert { border: 2px dashed #6a3fa0; background: #f3ecfb; border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
 .pill[data-cc-differ="1"] { border-style: dashed; border-color: #6a3fa0; }
@@ -2414,14 +2423,59 @@ function resultSentence(r) {
   if (r.check === 'nutrition') return [`No conflict found: ${q}. The nutrition values on the page meet the limit. Text only; the pack photo is the reference.`];
   return [`No conflict found: ${q}. No matching ingredient in the page text. Text only; the pack photo is the reference.`];
 }
-function pillText(results) {
-  const n = (t) => results.filter((r) => r.tier === t).length;
-  if (n('mismatch')) return `ClaimCheck: possible mismatch (${n('mismatch')})`;
-  if (n('note')) return `ClaimCheck: note (${n('note')})`;
-  if (n('info')) return `ClaimCheck: info (${n('info')})`;
-  if (n('cannot-check')) return 'ClaimCheck: cannot check';
-  if (results.some((r) => r.fromPack)) return 'ClaimCheck: no conflict found (pack read by OCR)';
-  return 'ClaimCheck: no conflict found in text';
+const HEAD_RANK = { mismatch: 0, note: 1, none: 2, info: 3, 'cannot-check': 4 };
+const BUCKET_ORDER = ['mismatch', 'note', 'pass', 'minor', 'nothing'];
+const QUALIFIER_NOTE = /composite food; the food itself is not called natural/;
+// Minor: an info-only claim (for example a compliant sweetener) or a natural-claim note that only says a word describes one ingredient of a composite food (e.g. "natural antioxidants").
+const isMinorNote = (r) => r.tier === 'note' && r.claim === 'natural' && QUALIFIER_NOTE.test((r.detail && r.detail.text) || '');
+/**
+ * One card per claim. head is the strongest real result (mismatch, note, info, consistent) or, when the claim has no real
+ * result, its cannot-check result. unverified holds the cannot-check results that sit under a real headline.
+ * bucket: mismatch | note | pass | minor | nothing.
+ */
+function summarizeClaims(results) {
+  const map = new Map();
+  for (const r of results) {
+    if (!map.has(r.claim)) map.set(r.claim, []);
+    map.get(r.claim).push(r);
+  }
+  return [...map.values()].map((rs) => {
+    const sorted = [...rs].sort((a, b) => HEAD_RANK[a.tier] - HEAD_RANK[b.tier]);
+    const real = sorted.filter((r) => r.tier !== 'cannot-check');
+    const head = sorted[0];
+    const bucket = head.tier === 'mismatch' ? 'mismatch'
+      : head.tier === 'info' ? 'minor'
+        : head.tier === 'note' ? (real.every(isMinorNote) ? 'minor' : 'note')
+        : head.tier === 'none' ? 'pass' : 'nothing';
+    return { claim: head.claim, head, real, unverified: sorted.filter((r) => r.tier === 'cannot-check' && real.length), blocks: real.length ? real : sorted, bucket };
+  });
+}
+/** Short badge text by the strongest tier present. Never "cannot check" while any claim has a real result. */
+function badgeSummary(cards) {
+  const n = (b) => cards.filter((c) => c.bucket === b).length;
+  const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  if (n('mismatch')) return plural(n('mismatch'), 'possible mismatch', 'possible mismatches');
+  if (n('note')) return plural(n('note'), 'note', 'notes');
+  if (n('pass')) return '\u2713 ' + plural(n('pass'), 'check passed', 'checks passed') + (cards.filter((c) => c.bucket === 'pass').every((c) => c.head.fromPack) ? ' (pack read by OCR)' : '');
+  if (n('minor')) return plural(n('minor'), 'minor note', 'minor notes');
+  return 'Nothing checkable';
+}
+const pillText = (cards) => 'ClaimCheck: ' + badgeSummary(cards);
+// Short names for the parts of a claim that page text can never settle.
+function unverifiedName(r) {
+  if (r.claim === 'vegan') return 'vegan logo, animal testing';
+  if (r.claim === 'organic') return 'organic certification';
+  return {
+    'needs-lab': 'a lab test',
+    'no-nutrition': 'nutrition values (not on the page)',
+    'nutrition-basis-unclear': 'nutrition values (basis not stated)',
+    'needs-declared-value': 'a declared cholesterol value',
+    'no-ingredients': 'ingredients (not on the page)',
+    'ocr-low-confidence': 'pack image text (low confidence)'
+  }[r.reason] || 'part of this claim (see Why / rule used)';
+}
+function unverifiedLine(rs) {
+  return 'Not checkable from text: ' + [...new Set(rs.map(unverifiedName))].join(', ');
 }
 function buildForm(doc, ctx, state, onDone, uid) {
   let chosen = null;
@@ -2454,16 +2508,23 @@ function buildForm(doc, ctx, state, onDone, uid) {
   return form;
 }
 
-function ruleDetails(doc, rule) {
+function ruleDetails(doc, rule, unverified = []) {
   const d = el(doc, 'details', { cls: 'rule' });
-  d.appendChild(el(doc, 'summary', { text: 'Rule used: ' + rule.title }));
+  d.appendChild(el(doc, 'summary', { text: STRINGS.why }));
+  d.appendChild(el(doc, 'p', { text: 'Rule used: ' + rule.title }));
   d.appendChild(el(doc, 'p', { text: rule.text }));
   d.appendChild(el(doc, 'p', { text: rule.citation }));
   if (rule.id === 'R-PROTEIN' || rule.id === 'R-PROTEIN-SOURCE') d.appendChild(el(doc, 'p', { text: STRINGS.rdaNote }));
+  for (const r of unverified) d.appendChild(el(doc, 'p', { text: resultSentence(r).join('') }));
   return d;
 }
+function nutritionJobNote(doc, body, r, ctx, facts) {
+  if (r.check !== 'nutrition' || !ctx.job) return;
+  if (ctx.job.phase === 'running') body.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.reading}\u2026`, attrs: { role: 'status' } }));
+  else if (ctx.job.phase === 'done' && !(facts.packNutrition && facts.packNutrition.rows && facts.packNutrition.rows.length)) body.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.packNutritionNone }));
+}
 
-function buildBlock(doc, r, ctx, facts, uid, withRule) {
+function buildBlock(doc, r, ctx, facts, uid) {
   const block = el(doc, 'div', { cls: 'block ' + r.tier });
   const row = el(doc, 'div', { cls: 'row' });
   row.appendChild(el(doc, 'span', { cls: 'sym', text: SYMBOL[r.tier], attrs: { 'aria-hidden': 'true' } }));
@@ -2483,10 +2544,8 @@ function buildBlock(doc, r, ctx, facts, uid, withRule) {
     body.appendChild(el(doc, 'p', { cls: 'small', text: `Read from gallery image ${r.detail.imageIndex}.` }));
     if (act.openImage) body.appendChild(button(doc, STRINGS.openImage, () => act.openImage(r.detail.imageIndex)));
   }
-  if (r.tier === 'cannot-check' && r.check === 'nutrition' && ctx.job) {
-    if (ctx.job.phase === 'running') body.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.reading}\u2026`, attrs: { role: 'status' } }));
-    else if (ctx.job.phase === 'done' && !(facts.packNutrition && facts.packNutrition.rows && facts.packNutrition.rows.length)) body.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.packNutritionNone }));
-  }
+  if (r.tier === 'cannot-check') nutritionJobNote(doc, body, r, ctx, facts);
+
   row.appendChild(body);
   block.appendChild(row);
   if (r.tier === 'mismatch' || r.tier === 'note') {
@@ -2504,7 +2563,6 @@ function buildBlock(doc, r, ctx, facts, uid, withRule) {
     slot.appendChild(btn);
     body.appendChild(slot);
   }
-  if (withRule) body.appendChild(ruleDetails(doc, r.rule));
   return block;
 }
 
@@ -2645,17 +2703,9 @@ function buildPackNutrition(doc, facts, ctx) {
   if (ctx.actions && ctx.actions.openImage) d.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(pack.imageIndex)));
   return d;
 }
-function groupByClaim(results) {
-  const map = new Map();
-  for (const r of results) {
-    if (!map.has(r.claim)) map.set(r.claim, []);
-    map.get(r.claim).push(r);
-  }
-  return [...map.values()];
-}
-function buildGroup(doc, group, ctx, facts, uidBase) {
-  const first = group[0];
-  const g = el(doc, 'div', { cls: 'group' });
+function buildCard(doc, card, ctx, facts, uidBase) {
+  const first = card.head;
+  const g = el(doc, 'div', { cls: 'group', attrs: { 'data-cc-bucket': card.bucket } });
   g.appendChild(el(doc, 'h3', { cls: 'claimhead', text: `Claim: '${first.claimPhrase}'` }));
   const chips = el(doc, 'div');
   [...new Set(first.claimSources || [])].forEach((label, i) => {
@@ -2665,10 +2715,50 @@ function buildGroup(doc, group, ctx, facts, uidBase) {
   g.appendChild(chips);
   if (first.confidence === 'stated-in-description') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.descriptionCaution }));
   if (first.confidence === 'from-image') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.imageCaution }));
-  group.forEach((r, i) => g.appendChild(buildBlock(doc, r, ctx, facts, uidBase + i, i === 0)));
+  card.blocks.forEach((r, i) => g.appendChild(buildBlock(doc, r, ctx, facts, uidBase + i)));
+  if (card.unverified.length) {
+    g.appendChild(el(doc, 'p', { cls: 'small unverified', text: unverifiedLine(card.unverified) }));
+    for (const r of card.unverified) {
+      const slot = el(doc, 'div');
+      nutritionJobNote(doc, slot, r, ctx, facts);
+      if (slot.firstChild) g.appendChild(slot);
+    }
+  }
+  g.appendChild(ruleDetails(doc, first.rule, card.unverified));
   return g;
 }
-function applyStyles(doc, shadow) {
+// The "Not checkable from page text" section remembers whether it was open (chrome.storage.local, key uiState).
+const UI_KEY = 'uiState';
+const uiState = { open: false, loaded: false, live: null };
+const uiArea = () => { const c = globalThis.chrome; return c && c.storage && c.storage.local ? c.storage.local : null; };
+function loadOpenState() {
+  if (uiState.loaded) return;
+  uiState.loaded = true;
+  const area = uiArea();
+  if (!area) return;
+  try {
+    Promise.resolve(area.get(UI_KEY)).then((v) => {
+      if (v && v[UI_KEY] && v[UI_KEY].notCheckableOpen === true) { uiState.open = true; if (uiState.live) uiState.live.open = true; }
+    }).catch(() => {});
+  } catch (e) { /* storage unavailable: the section starts collapsed */ }
+}
+function saveOpenState(open) {
+  const area = uiArea();
+  if (!area) return;
+  try { Promise.resolve(area.set({ [UI_KEY]: { notCheckableOpen: open } })).catch(() => {}); } catch (e) { /* not saved */ }
+}
+function collapsedGroup(doc, cls, title, cards, ctx, facts, uidStart, persist) {
+  const d = el(doc, 'details', { cls, attrs: persist && uiState.open ? { open: '' } : {} });
+  d.appendChild(el(doc, 'summary', { text: `${title} (${cards.length})` }));
+  let uid = uidStart;
+  for (const card of cards) { d.appendChild(buildCard(doc, card, ctx, facts, uid)); uid += card.blocks.length; }
+  if (persist) {
+    uiState.live = d;
+    d.addEventListener('toggle', () => { if (d.open !== uiState.open) { uiState.open = d.open; saveOpenState(d.open); } });
+    loadOpenState();
+  }
+  return d;
+}function applyStyles(doc, shadow) {
   const win = doc.defaultView || globalThis;
   try {
     if (typeof win.CSSStyleSheet === 'function' && 'replaceSync' in win.CSSStyleSheet.prototype && 'adoptedStyleSheets' in shadow) {
@@ -2683,11 +2773,12 @@ function applyStyles(doc, shadow) {
 
 const differAlert = (ctx) => Boolean(ctx.compare && ctx.compare.alert);
 function buildWrap(doc, results, facts, ctx, host, shadow, open) {
+  const cards = summarizeClaims(results);
   const wrap = el(doc, 'div', { cls: 'wrap' });
   const panel = el(doc, 'div', { cls: 'panel', attrs: { role: 'region', 'aria-label': 'ClaimCheck results' } });
   panel.hidden = !open;
-  const top = ['mismatch', 'note', 'info', 'cannot-check', 'none'].find((t) => results.some((r) => r.tier === t));
-  const pill = el(doc, 'button', { cls: 'pill', text: pillText(results) + (differAlert(ctx) ? ' · page and pack differ' : ''), attrs: { type: 'button', 'aria-expanded': String(Boolean(open)), 'data-cc-top': top, ...(differAlert(ctx) ? { 'data-cc-differ': '1' } : {}) } });
+  const top = BUCKET_ORDER.find((b) => cards.some((c) => c.bucket === b)) || 'nothing';
+  const pill = el(doc, 'button', { cls: 'pill', text: pillText(cards) + (differAlert(ctx) ? ' · page and pack differ' : ''), attrs: { type: 'button', 'aria-expanded': String(Boolean(open)), 'data-cc-top': top, ...(differAlert(ctx) ? { 'data-cc-differ': '1' } : {}) } });
   pill.addEventListener('click', () => {
     panel.hidden = !panel.hidden;
     pill.setAttribute('aria-expanded', String(!panel.hidden));
@@ -2717,9 +2808,13 @@ function buildWrap(doc, results, facts, ctx, host, shadow, open) {
     panel.appendChild(note);
   }
   let uid = 0;
-  for (const group of groupByClaim(results)) {
-    panel.appendChild(buildGroup(doc, group, ctx, facts, uid));
-    uid += group.length;
+  for (const bucket of BUCKET_ORDER) {
+    const inBucket = cards.filter((c) => c.bucket === bucket);
+    if (!inBucket.length) continue;
+    if (bucket === 'minor') panel.appendChild(collapsedGroup(doc, 'minor', STRINGS.minorNotes, inBucket, ctx, facts, uid, false));
+    else if (bucket === 'nothing') panel.appendChild(collapsedGroup(doc, 'notcheck', STRINGS.notCheckable, inBucket, ctx, facts, uid, true));
+    else { let u = uid; for (const card of inBucket) { panel.appendChild(buildCard(doc, card, ctx, facts, u)); u += card.blocks.length; } }
+    uid += inBucket.reduce((n, c) => n + c.blocks.length, 0);
   }
   panel.appendChild(buildIngredients(doc, facts, results, ctx));
   const packTable = buildPackNutrition(doc, facts, ctx);

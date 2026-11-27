@@ -180,7 +180,7 @@ test('compare with a refined read raises the alert, lists terms on one side only
   assert.match(alert.textContent, /On the pack image, not in the page text: Honey/);
   assert.match(alert.textContent, /gallery image 1/);
   assert.match(r.shadow.querySelector('.pill').textContent, /page and pack differ/);
-  assert.equal(r.shadow.querySelector('.pill').getAttribute('data-cc-top'), 'none', 'not a rules finding');
+  assert.equal(r.shadow.querySelector('.pill').getAttribute('data-cc-top'), 'pass', 'not a rules finding');
   assert.ok(/^No conflict found/.test(msgs(r).find((m) => /label says/.test(m))), 'rule results unchanged');
   assert.ok(!/inaccurate/i.test(r.shadow.textContent));
   assert.equal(r.shadow.querySelectorAll('.block.mismatch').length, 0);
@@ -269,7 +269,7 @@ test('nutrient claims Cannot check on the page: the pack read looks for the nutr
   assert.ok(m.includes("Consistent with claim (read from pack \u2014 check the photo): label says 'Cholesterol Free'; pack image shows cholesterol 0 mg per 100 g."), m.join(' | '));
   assert.match(r.shadow.textContent, /Read on the pack: "Trans fat 0 g 0" \(gallery image 1\)/);
   assert.ok(byText(r, 'Open the pack image'));
-  assert.match(r.shadow.querySelector('.pill').textContent, /no conflict found \(pack read by OCR\)/);
+  assert.match(r.shadow.querySelector('.pill').textContent, /checks passed \(pack read by OCR\)/);
   // the pack nutrition table: rows read clearly, pack per 100 g, no per-serve column (the % RDA numbers have no unit)
   const table = r.shadow.querySelector('details.packnut');
   assert.match(table.querySelector('summary').textContent, /^Nutrition from pack \(read by OCR \u2014 check the photo\)$/);
