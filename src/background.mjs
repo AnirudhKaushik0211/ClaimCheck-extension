@@ -75,7 +75,7 @@ export function createRelay(api, config = {}) {
     try {
       const port = await ensureEngine();
       if (current !== job) return;
-      port.postMessage({ type: 'start', jobId: job.id, urls: job.urls });
+      port.postMessage({ type: 'start', jobId: job.id, urls: job.urls, ...(job.want ? { want: job.want } : {}), ...(job.skip ? { skip: job.skip } : {}) });
     } catch (e) {
       send(job, { type: 'error', error: 'engine-unavailable' });
       finish(job);
@@ -89,7 +89,9 @@ export function createRelay(api, config = {}) {
       if (job || !msg || msg.type !== 'start' || !Array.isArray(msg.urls)) return;
       const urls = msg.urls.slice(0, MAX_URLS);
       if (!urls.length || !urls.every(isAllowedImageUrl)) { try { port.postMessage({ type: 'error', error: 'url-not-allowed' }); } catch (e) { /* closed */ } return; }
-      job = { id: nextId++, port, urls };
+      const want = msg.want && typeof msg.want === 'object' ? { ingredients: msg.want.ingredients === true, nutrition: msg.want.nutrition === true, disclaimer: msg.want.disclaimer === true } : null;
+      const skip = Array.isArray(msg.skip) ? msg.skip.filter((n) => Number.isInteger(n) && n >= 1 && n <= MAX_URLS).slice(0, MAX_URLS) : null;
+      job = { id: nextId++, port, urls, ...(want ? { want } : {}), ...(skip ? { skip } : {}) };
       queue.push(job);
       pump();
     });

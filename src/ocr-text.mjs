@@ -1,6 +1,7 @@
 // Cleans raw OCR text so that the normal ingredients reader can use it. Pure functions.
 import { normalizeText, clip } from './text.mjs';
 import { extractIngredients } from './parser.mjs';
+import { findIngredientsHeading, listAfterHeading } from './ocr-hits.mjs';
 const NOT_JOINED = new Set(['and', 'the', 'for', 'with', 'from', 'per', 'may', 'not', 'are', 'but', 'can', 'all', 'use', 'rich', 'complex', 'source', 'vitamin', 'contains']);
 const DIGIT_FIX = { l: '1', I: '1', '|': '1', O: '0', o: '0', S: '5' };
 const SNIPPET_MAX = 400;
@@ -16,6 +17,10 @@ export function cleanOcrText(raw) {
 }
 /** { text, truncated, snippet } of the ingredients block in OCR text, or null. */
 export function ocrIngredients(raw) {
-  const found = extractIngredients(cleanOcrText(raw));
+  const t = cleanOcrText(raw);
+  const h = findIngredientsHeading(t);
+  if (!h) return null;
+  // The list ends at a sentence end, a line break that does not continue the list, or the next label heading.
+  const found = extractIngredients('Ingredients: ' + listAfterHeading(t, h.end));
   return found ? { text: found.text, truncated: found.truncated, snippet: clip(found.text, SNIPPET_MAX) } : null;
 }

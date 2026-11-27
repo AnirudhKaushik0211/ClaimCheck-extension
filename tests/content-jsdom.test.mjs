@@ -67,7 +67,9 @@ test('nutrient claim mismatch and Cannot check render with the values or reason'
   const det = [...r.shadow.querySelectorAll('details')].find((d) => /Ingredients text read from this page/.test(d.textContent));
   assert.match(det.querySelector('summary').textContent, /source: Important information/);
   assert.ok(marks(det).includes('Jaggery'));
-  assert.match(r.shadow.querySelector('p.foot').textContent, /^Text only\. Not legal advice\. Rules: off-claims [0-9a-f]{7}\.$/);
+  // The footer names the public rules by the first 7 characters of the vendored rules file's sha256, not the private repo.
+  assert.equal(r.shadow.querySelector('p.foot').textContent, 'Text only. Not legal advice. Rules: ClaimCheck rules 2c40578.');
+  assert.ok(!/off-claims|\bOFF\b|Open Food Facts/.test(r.shadow.textContent));
 });
 test('B0SYNTH002 synthetic page ("No Refined Sugar" and "Lactose Free" in the title): never a mismatch, "No Refined Sugar" shows nothing, lactose is Cannot check', () => {
   const r = runContent(amazonHtml('B0SYNTH002'), pageUrl('B0SYNTH002'));

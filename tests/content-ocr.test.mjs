@@ -39,7 +39,7 @@ test('claim with no page ingredients: reading starts by itself, shows progress, 
   const r = runContent(page('Muesli No Added Sugar', ''), url(), { chrome });
   await tick();
   assert.equal(chrome.ports.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent)), [{ type: 'start', urls: [IMG] }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent)), [{ type: 'start', urls: [IMG], want: { ingredients: true, nutrition: false, disclaimer: false }, skip: [] }]);
   assert.match(r.shadow.textContent, /Reading pack images/);
   const port = chrome.ports[0];
   port.emit({ type: 'progress', pass: 1, index: 1, total: 1 });
@@ -55,9 +55,9 @@ test('claim with no page ingredients: reading starts by itself, shows progress, 
   assert.match(r.shadow.textContent, /Refined read/);
   assert.match(r.shadow.textContent, /Read from pack image \(OCR\) \u2014 may contain errors/);
   assert.ok([...r.shadow.querySelectorAll('pre')].some((p) => /Jaggery/.test(p.textContent)));
-  const cached = chrome.store['ocr:B0SYNTH001'];
-  assert.equal(cached.found, true);
-  assert.equal(cached.refined, true);
+  const cached = chrome.store['ocr:img:B0SYNTHimg1'];
+  assert.equal(cached.reads.p1.confidence, 50, 'every read is cached per image id');
+  assert.equal(cached.reads.p2.confidence, 80);
 });
 test('nothing found: neutral wording, never "no mismatch"; negative result is cached', async () => {
   const chrome = chromeWithPorts();
@@ -67,7 +67,7 @@ test('nothing found: neutral wording, never "no mismatch"; negative result is ca
   await tick();
   assert.match(r.shadow.textContent, /Could not find an ingredients list in pack images \u2014 could not verify/);
   assert.ok(!/No conflict found/.test(r.shadow.textContent));
-  assert.equal(chrome.store['ocr:B0SYNTH001'].found, false);
+  assert.equal(chrome.store['ocr:img:B0SYNTHimg1'].reads.p1.text, 'just a banner', 'an image with nothing found is cached too');
 });
 test('low-confidence OCR text never produces "no conflict"', async () => {
   const chrome = chromeWithPorts();
@@ -88,17 +88,17 @@ test('Auto-read pack images off: no image request, a Read pack images button tha
   assert.equal(chrome.ports.length, 1);
 });
 test('cache: a positive entry skips OCR; a negative entry skips OCR and says so', async () => {
-  const pos = chromeWithPorts({ 'ocr:B0SYNTH001': { ts: Date.now(), found: true, text: 'Oats, Jaggery, Salt', snippet: 'Oats, Jaggery, Salt', refined: true, confidence: 90, imageIndex: 1 } });
+  const pos = chromeWithPorts({ 'ocr:img:B0SYNTHimg1': { ts: Date.now(), reads: { p1: { text: 'Ingredients: Oats, Jaggery, Salt', confidence: 90 } } } });
   const r = runContent(page('Muesli No Added Sugar', ''), url(), { chrome: pos });
   await tick();
   assert.equal(pos.ports.length, 0);
   assert.match(msgs(r)[0], /^Possible mismatch \(from image\)/);
-  const neg = chromeWithPorts({ 'ocr:B0SYNTH001': { ts: Date.now(), found: false } });
+  const neg = chromeWithPorts({ 'ocr:img:B0SYNTHimg1': { ts: Date.now(), reads: { p1: { text: 'a banner', confidence: 90 } } } });
   const r2 = runContent(page('Muesli No Added Sugar', ''), url(), { chrome: neg });
   await tick();
   assert.equal(neg.ports.length, 0);
   assert.match(r2.shadow.textContent, /could not verify/);
-  const old = chromeWithPorts({ 'ocr:B0SYNTH001': { ts: Date.now() - 40 * 86400000, found: true, text: 'Oats', snippet: 'Oats' } });
+  const old = chromeWithPorts({ 'ocr:img:B0SYNTHimg1': { ts: Date.now() - 40 * 86400000, reads: { p1: { text: 'Ingredients: Oats', confidence: 90 } } } });
   runContent(page('Muesli No Added Sugar', ''), url(), { chrome: old });
   await tick();
   assert.equal(old.ports.length, 1, 'expired entries are ignored');
@@ -202,8 +202,8 @@ test('same ingredients on page and pack: no alert', async () => {
   assert.equal(r.shadow.querySelector('.alert'), null);
   assert.match(r.shadow.textContent, /No differences found against the pack text read by OCR/);
 });
-test('page text present and a claim, Auto-compare off (default): no image request until Compare with pack is clicked', async () => {
-  const chrome = chromeWithPorts();
+test('page text present and a claim, Auto-compare turned off: no image request until Compare with pack is clicked', async () => {
+  const chrome = chromeWithPorts({ settings: { autoCompare: false } });
   const r = runContent(page('Muesli No Added Sugar', PAGE_TEXT), url(), { chrome });
   await tick();
   assert.equal(chrome.ports.length, 0, 'no OCR, no image download');
@@ -211,8 +211,8 @@ test('page text present and a claim, Auto-compare off (default): no image reques
   await tick();
   assert.equal(chrome.ports.length, 1);
 });
-test('auto-read off with page text: no OCR, Compare with pack button runs it on click', async () => {
-  const chrome = chromeWithPorts({ settings: { autoRead: false } });
+test('auto-read and auto-compare off with page text: no OCR, Compare with pack button runs it on click', async () => {
+  const chrome = chromeWithPorts({ settings: { autoRead: false, autoCompare: false } });
   const r = runContent(page('Muesli No Added Sugar', PAGE_TEXT), url(), { chrome });
   await tick();
   assert.equal(chrome.ports.length, 0);
@@ -231,6 +231,120 @@ test('the compare result is cached and a second visit makes no image request', a
   await tick();
   assert.equal(again.ports.length, 0);
   assert.ok(r2.shadow.querySelector('.alert'));
+});
+test('Auto-compare is on by default: with page text and a claim the compare runs by itself and a match shows the Ingredients match pack note', async () => {
+  const chrome = chromeWithPorts();
+  const r = runContent(page('Muesli No Added Sugar', PAGE_TEXT), url(), { chrome });
+  await tick();
+  assert.equal(chrome.ports.length, 1);
+  assert.match(r.shadow.textContent, /Checking pack\u2026/);
+  finish(chrome.ports[0], [pack('Ingredients: Oats, Almonds, Walnuts, Cashews, Salt.', 88)]);
+  await tick();
+  assert.equal(r.shadow.querySelector('.alert'), null);
+  assert.match(r.shadow.querySelector('.matchnote').textContent, /^Ingredients match pack \(read by OCR \u2014 check the photo\)/);
+});
+const OIL_PAGE = (ingredients = 'Cold Pressed Example Oil') => `<!doctype html><html><body>
+<span id="productTitle">Example Cold Pressed Sunflower Oil 1 L</span>
+<div id="imgTagWrapperId"><img id="landingImage" data-a-dynamic-image='{"https://m.media-amazon.com/images/I/B0SYNTHimg1._SX679_.jpg":[679,679]}'></div>
+<table id="productDetails_techSpec_section_1"><tr><th>Specialty</th><td>Trans Fat Free, Cholesterol Free</td></tr></table>
+<div id="productDescription"><p>Cholesterol free and light.</p></div>
+${ingredients ? `<div id="important-information"><h4>Ingredients:</h4><p>${ingredients}</p><h4>Legal Disclaimer:</h4><p>x</p></div>` : ''}
+</body></html>`;
+const LABEL_LINES = ['Ingredients: Cold Pressed Example Oil', 'Store in a dry place.', 'Nutritional Information (Typical values)', 'Per 100 g Per serve % RDA', 'Energy 900 kcal 4.5', 'Total Fat 100 g 14.9', 'Trans fat 0 g 0', 'Cholesterol 0 mg 0'];
+const labelText = (conf = 90) => ({ type: 'text', pass: 1, index: 1, text: LABEL_LINES.join('\n'), confidence: conf, lines: LABEL_LINES.map((t) => ({ t, c: conf })) });
+test('nutrient claims Cannot check on the page: the pack read looks for the nutrition table, the rows pass, and the compare comes free', async () => {
+  const chrome = chromeWithPorts({ settings: { autoCompare: false } });
+  const r = runContent(OIL_PAGE(), url('B0SYNTH050'), { chrome });
+  await tick();
+  assert.equal(chrome.ports.length, 1, 'auto-read runs for the nutrient claims even with Auto-compare off');
+  assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent[0].want)), { ingredients: true, nutrition: true, disclaimer: false });
+  assert.match(r.shadow.textContent, /Cannot check: cholesterol needs a declared value/);
+  assert.match(r.shadow.textContent, /Reading pack images\u2026/);
+  const sourceLines = [...new Set([...r.shadow.querySelectorAll('.chip')].map((c) => c.parentNode.textContent))];
+  assert.deepEqual(sourceLines, ['Product details: Specialty', 'Product details: Specialty \u00b7 Description'], 'sources are deduped and joined with a middle dot');
+  finish(chrome.ports[0], [labelText()]);
+  await tick();
+  const m = msgs(r);
+  assert.ok(m.includes("Consistent with claim (read from pack \u2014 check the photo): label says 'Trans Fat Free'; pack image shows trans fat 0 g per 100 g."), m.join(' | '));
+  assert.ok(m.includes("Consistent with claim (read from pack \u2014 check the photo): label says 'Cholesterol Free'; pack image shows cholesterol 0 mg per 100 g."), m.join(' | '));
+  assert.match(r.shadow.textContent, /Read on the pack: "Trans fat 0 g 0" \(gallery image 1\)/);
+  assert.ok(byText(r, 'Open the pack image'));
+  assert.match(r.shadow.querySelector('.pill').textContent, /no conflict found \(pack read by OCR\)/);
+  // the pack nutrition table: rows read clearly, pack per 100 g, no per-serve column (the % RDA numbers have no unit)
+  const table = r.shadow.querySelector('details.packnut');
+  assert.match(table.querySelector('summary').textContent, /^Nutrition from pack \(read by OCR \u2014 check the photo\)$/);
+  const cells = [...table.querySelectorAll('tr')].map((tr) => [...tr.children].map((c) => c.textContent));
+  assert.deepEqual(cells, [['Nutrient', 'Pack per 100 g'], ['Energy', '900 kcal'], ['Total fat', '100 g'], ['Trans fat', '0 g'], ['Cholesterol', '0 mg']]);
+  // the same OCR result also compares page and pack ingredients, at no extra OCR cost
+  assert.equal(chrome.ports.length, 1);
+  assert.match(r.shadow.querySelector('.matchnote').textContent, /Ingredients match pack/);
+  assert.ok(!/OFF|off-claims|lab value/.test(r.shadow.textContent));
+});
+test('matrix (a) Auto-read on, Auto-compare on: one job wants ingredients, nutrition and the disclaimer search as the page needs', async () => {
+  const chrome = chromeWithPorts({ settings: { autoRead: true, autoCompare: true } });
+  runContent(OIL_PAGE(), url('B0SYNTH051'), { chrome });
+  await tick();
+  assert.equal(chrome.ports.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent[0].want)), { ingredients: true, nutrition: true, disclaimer: false });
+});
+test('matrix (b) Auto-read off, Auto-compare on, page ingredients and an uncheckable nutrient claim: the job wants ingredients only', async () => {
+  const chrome = chromeWithPorts({ settings: { autoRead: false, autoCompare: true } });
+  const r = runContent(OIL_PAGE(), url('B0SYNTH052'), { chrome });
+  await tick();
+  assert.equal(chrome.ports.length, 1, 'compare still runs');
+  assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent[0].want)), { ingredients: true, nutrition: false, disclaimer: false });
+  finish(chrome.ports[0], [labelText()]);
+  await tick();
+  assert.match(r.shadow.querySelector('.matchnote').textContent, /Ingredients match pack/);
+});
+test('matrix (c) Auto-read on, Auto-compare off: validation reads nutrition; no comparison output until the button is clicked', async () => {
+  const chrome = chromeWithPorts({ settings: { autoRead: true, autoCompare: false } });
+  const r = runContent(OIL_PAGE(), url('B0SYNTH053'), { chrome });
+  await tick();
+  assert.equal(chrome.ports.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent[0].want)), { ingredients: true, nutrition: true, disclaimer: false });
+  finish(chrome.ports[0], [labelText()]);
+  await tick();
+  assert.ok(msgs(r).some((x) => /read from pack/.test(x)));
+});
+test('matrix (d) both off: no automatic OCR; a click reads everything', async () => {
+  const chrome = chromeWithPorts({ settings: { autoRead: false, autoCompare: false } });
+  const r = runContent(OIL_PAGE(), url('B0SYNTH054'), { chrome });
+  await tick();
+  assert.equal(chrome.ports.length, 0);
+  byText(r, 'Compare with pack').click();
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent[0].want)), { ingredients: true, nutrition: true, disclaimer: false });
+});
+test('pack nutrition rows below the confidence floor are not used: the claims stay Cannot check', async () => {
+  const chrome = chromeWithPorts();
+  const r = runContent(OIL_PAGE(), url('B0SYNTH052'), { chrome });
+  await tick();
+  finish(chrome.ports[0], [labelText(60)]);
+  await tick();
+  assert.ok(!/Consistent with claim/.test(r.shadow.textContent));
+  assert.match(r.shadow.textContent, /Cannot check: nutrition not on page/);
+  assert.match(r.shadow.textContent, /No nutrition table was read clearly from the pack images\./);
+  assert.equal(r.shadow.querySelector('details.packnut'), null);
+});
+test('Reg 6(1)(b): the pack read searches all gallery text for the statement; found, or not found once every image was read', async () => {
+  const sugarPage = page('Juice No Added Sugar', 'Water, apple pulp, milk solids');
+  const chrome = chromeWithPorts({ settings: { autoCompare: false } });
+  const r = runContent(sugarPage, url('B0SYNTH053'), { chrome });
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent[0].want)), { ingredients: true, nutrition: false, disclaimer: true });
+  finish(chrome.ports[0], [pack('Best before 6 months. CONTALNS NATURALY OCCURING SUGARS', 80)], false);
+  await tick();
+  const note = msgs(r).find((x) => /^Note:/.test(x));
+  assert.match(note, /Pack shows "Contains naturally occurring sugars" \(read by OCR; check the image\)\./);
+  assert.match(r.shadow.textContent, /Read from gallery image 1\./);
+  const c2 = chromeWithPorts({ settings: { autoCompare: false } });
+  const r2 = runContent(sugarPage, url('B0SYNTH054'), { chrome: c2 });
+  await tick();
+  finish(c2.ports[0], [pack('Best before 6 months', 80)], false);
+  await tick();
+  assert.match(msgs(r2).find((x) => /^Note:/.test(x)), /not found on the page or the pack images read \(OCR may miss small text\)/);
+  assert.equal(r2.shadow.querySelectorAll('.block.mismatch').length, 0, 'never a mismatch');
 });
 test('assessDifference: Farmley-like pack-only honey, synonyms, plurals, OCR noise, thresholds', () => {
   const page1 = 'Dates, Almonds, Pista, Cashews, Ghee';

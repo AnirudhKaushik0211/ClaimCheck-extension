@@ -10,9 +10,9 @@ const oi = process.argv.indexOf('--out');
 const outDir = oi >= 0 ? resolve(process.argv[oi + 1]) : join(root, 'extension');
 
 export const BUNDLES = {
-  'content.js': { modules: ['vendor/rules', 'text', 'urls', 'image-allow', 'ocr-config', 'claims', 'nutrition', 'parser', 'ocr-text', 'ingredient-diff', 'evaluate', 'highlight', 'feedback-schema', 'feedback', 'ocr-client', 'ui', 'content'], entry: 'main(BUILD_INFO);' },
+  'content.js': { modules: ['vendor/rules', 'text', 'urls', 'image-allow', 'ocr-config', 'claims', 'nutrition', 'parser', 'pack-nutrition', 'ocr-hits', 'ocr-text', 'ingredient-diff', 'evaluate', 'highlight', 'feedback-schema', 'feedback', 'ocr-client', 'ui', 'content'], entry: 'main(BUILD_INFO);' },
   'background.js': { modules: ['urls', 'image-allow', 'ocr-config', 'background'], entry: 'initBackground();' },
-  'offscreen.js': { modules: ['ocr-config', 'image-allow', 'ocr-image-loader', 'ocr-engine', 'offscreen'], entry: 'initOffscreen();' },
+  'offscreen.js': { modules: ['ocr-config', 'image-allow', 'ocr-image-loader', 'ocr-engine', 'pack-nutrition', 'ocr-hits', 'offscreen'], entry: 'initOffscreen();' },
   'options.js': { modules: ['text', 'feedback-schema', 'options'], entry: 'initOptions(BUILD_INFO);' },
   'popup.js': { modules: ['popup'], entry: 'initPopup();' }
 };

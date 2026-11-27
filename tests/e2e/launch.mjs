@@ -31,13 +31,14 @@ function extensionIdFromPreferences(dir) {
 }
 
 /** Returns { ctx, id, method, channel, version, close } or throws with a short reason. */
-export async function launchWithExtension(channel) {
+/** opts.liveImages: let the image server resolve (only for a manual live smoke test, never in the test suite). */
+export async function launchWithExtension(channel, opts = {}) {
   mkdirSync(tmpBase, { recursive: true });
   const reasons = [];
   for (const method of ['cdp-loadUnpacked', 'load-extension-flag']) {
     const dir = mkdtempSync(join(tmpBase, 'profile-'));
     // Safety net: the image server name never resolves, so a request that escapes interception fails instead of reaching Amazon.
-    const args = ['--headless=new', '--host-resolver-rules=MAP m.media-amazon.com ~NOTFOUND'];
+    const args = ['--headless=new', ...(opts.liveImages ? [] : ['--host-resolver-rules=MAP m.media-amazon.com ~NOTFOUND'])];
     if (method === 'cdp-loadUnpacked') args.push('--enable-unsafe-extension-debugging');
     else args.push(`--disable-extensions-except=${EXT_PATH}`, `--load-extension=${EXT_PATH}`, '--disable-features=DisableLoadExtensionCommandLineSwitch');
     let ctx;

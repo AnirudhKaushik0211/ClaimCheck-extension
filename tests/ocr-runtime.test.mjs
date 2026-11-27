@@ -168,11 +168,45 @@ test('offscreen job reports not found, ignores disallowed URLs, and honours abor
   const { pool: p2 } = fakePool({ 1: { text: 'nothing', confidence: 50 }, 2: { text: 'nothing', confidence: 50 }, 3: { text: '', confidence: 0 }, 4: { text: '', confidence: 0 }, 5: { text: '', confidence: 0 }, 0: { text: '', confidence: 0 } });
   const out2 = [];
   await runJob({ jobId: 2, urls: urls6 }, (m) => out2.push(m), new AbortController().signal, p2, { config: cfg, loadImage: async (u) => ({ n: Number(/IMG(\d)/.exec(u)[1]) }) });
-  assert.deepEqual(out2.at(-1), { type: 'done', jobId: 2, found: false });
+  assert.deepEqual(out2.at(-1), { type: 'done', jobId: 2, found: false, kinds: [], scanned: 6 });
   const ctl = new AbortController(); ctl.abort();
   const out3 = [];
   await runJob({ jobId: 3, urls: urls6 }, (m) => out3.push(m), ctl.signal, fakePool({}).pool, { config: cfg, loadImage: async () => ({}) });
   assert.deepEqual(out3, []);
+});
+const TABLE = 'Nutritional Information\nPer 100 g Per serve\nTrans fat 0 g 0\nCholesterol 0 mg 0';
+test('one job collects ingredients and nutrition: it keeps scanning until both are found, skips cached images, and says what it found', async () => {
+  const { log, pool } = fakePool({ 1: { text: 'Ingredients: Example Oil', confidence: 85 }, 2: { text: 'cached, never read', confidence: 85 }, 3: { text: TABLE, confidence: 85 }, 4: { text: 'never read', confidence: 85 } });
+  const out = [];
+  // skip holds 1-based gallery indices: index 3 is IMG2
+  await runJob({ jobId: 5, urls: urls6, want: { ingredients: true, nutrition: true }, skip: [3] }, (m) => out.push(m), new AbortController().signal, pool, { config: cfg, loadImage: async (u) => ({ n: Number(/IMG(\d)/.exec(u)[1]) }) });
+  assert.deepEqual(log.filter((l) => l[0] === 'rec').map((l) => l[1]), [1, 3], 'image 2 is cached; stops after image 3 has the table');
+  assert.deepEqual(out.filter((m) => m.type === 'found').map((m) => [m.index, m.kinds]), [[2, ['ingredients']], [4, ['nutrition']]]);
+  assert.deepEqual(out.at(-1), { type: 'done', jobId: 5, found: true, kinds: ['ingredients', 'nutrition'], scanned: 2 });
+  // the default job (no want) stops at the first ingredients list, as before
+  const { log: l2, pool: p2 } = fakePool({ 1: { text: 'Ingredients: Example Oil', confidence: 85 }, 2: { text: TABLE, confidence: 85 } });
+  await runJob({ jobId: 6, urls: urls6 }, () => {}, new AbortController().signal, p2, { config: cfg, loadImage: async (u) => ({ n: Number(/IMG(\d)/.exec(u)[1]) }) });
+  assert.deepEqual(l2.filter((l) => l[0] === 'rec').map((l) => l[1]), [1]);
+});
+test('small or unclear text gets one retry on the same image, cropped and enlarged; a clear read gets none', async () => {
+  const reads = [];
+  const engine = { async recognize(blob, opts) { reads.push(opts); return reads.length === 1 ? { text: 'blurry', confidence: 30, wordHeight: 8, box: { x: 300, y: 300, w: 300, h: 500 } } : { text: 'Ingredients: Cold Pressed Example Oil', confidence: 75 }; }, async terminate() {} };
+  const out = [];
+  await runJob({ jobId: 8, urls: [urls6[0]] }, (m) => out.push(m), new AbortController().signal, { acquire: async () => engine, release() {}, discard: async () => {} }, { config: cfg, loadImage: async () => ({}) });
+  assert.equal(reads.length, 2);
+  assert.equal(reads[1].scale, 3);
+  assert.deepEqual(reads[1].crop, { x: 288, y: 288, w: 324, h: 524 });
+  assert.deepEqual(out.filter((m) => m.type === 'text').map((m) => m.pass), [1, 3]);
+  assert.equal(out.at(-1).found, true);
+});
+test('relay forwards want and skip, cleaned', async () => {
+  const relay = createRelay(fakeChrome());
+  const eng = enginePort(); relay.onConnect(eng);
+  const p = contentPort(); relay.onConnect(p);
+  p.emit({ type: 'start', urls: [GOOD], want: { ingredients: true, nutrition: 'yes', disclaimer: true, extra: 1 }, skip: [1, 'x', 99] });
+  await tick();
+  assert.deepEqual(eng.sent[0].want, { ingredients: true, nutrition: false, disclaimer: true });
+  assert.deepEqual(eng.sent[0].skip, [1]);
 });
 test('worker pool creates once, reuses, and terminates after the idle time', async () => {
   let made = 0; let ended = 0;

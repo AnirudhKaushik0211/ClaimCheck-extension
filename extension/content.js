@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.2.0","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
+const BUILD_INFO = Object.freeze({"version":"0.2.1","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
 // ---- vendor/rules ----
 // Rules engine for "label claims vs ingredients". Pure functions only.
 // No imports, no I/O, no DOM, no Node APIs: runs unchanged in Node and in a browser.
@@ -705,26 +705,41 @@ const IMAGE_URL_RE = /^https:\/\/m\.media-amazon\.com\/images\/I\/[A-Za-z0-9%._+
 function isAllowedImageUrl(u) {
   return typeof u === 'string' && u.length <= 300 && IMAGE_URL_RE.test(u);
 }
+const SIZE_TOKEN_RE = /\._([A-Za-z0-9_,]+)_\.(jpg|jpeg|png|webp)$/;
+/**
+ * The largest useful variant of a gallery image URL: any size token (._SL1000_., ._SX679_., ._AC_SY300_SX300_.) becomes ._SL1500_.
+ * An ._SL1500_. or ._AC_SL1500_. token is kept as it is. The server never enlarges past the original, so this is the original
+ * size for images up to 1500 px, and the OCR pass works at 1500 px at most anyway. A URL with no size token is left unchanged.
+ */
+function largestImageUrl(u) {
+  if (typeof u !== 'string') return u;
+  const m = SIZE_TOKEN_RE.exec(u);
+  if (!m || /^(?:AC_)?SL1500$/.test(m[1])) return u;
+  return u.slice(0, m.index) + '._SL1500_.' + m[2];
+}
 
 // ---- ocr-config ----
 // Tunable OCR parameters (set from the 0.2.0 benchmark). Every OCR cap, size and model choice lives here; no literals elsewhere.
-// Pass 1 scans gallery images with the fast model and stops at the first ingredients list. Pass 2 re-reads that one image
-// at a larger size, only when pass 1 was not confident.
+// Pass 1 scans gallery images with the fast model. One job looks for the ingredients list, the nutrition table and the
+// Reg 6(1)(b) statement together, and stops when everything it was asked for is found or the caps are hit.
+// Retry (pass 3): when an image still lacks something wanted and its text is small or read with low confidence, it is read once
+// more, cropped to Tesseract's largest text block and enlarged. Pass 2 re-reads the ingredients image at a larger size,
+// only when pass 1 was not confident.
 const OCR_CONFIG = Object.freeze({
   maxImages: 6,
   scanOrder: Object.freeze([1, 2, 3, 4, 5, 0]),
   totalMs: 20000,
   perImageMs: 10000,
   maxImageBytes: 6000000,
-  minListTokens: 5,
   pass1: Object.freeze({ model: 'fast', maxLongSidePx: 1500, upscale: false }),
   pass2: Object.freeze({ model: 'fast', maxLongSidePx: 2000, upscale: true, onlyBelowConfidence: 60 }),
+  retry: Object.freeze({ belowWordHeightPx: 14, belowConfidence: 60, targetWordHeightPx: 28, minScale: 2, maxScale: 3, maxLongSidePx: 3000, padPx: 12 }),
   refine: true,
   idleTerminateMs: 60000,
   idleCloseMs: 65000,
   negativeClaimMinConfidence: 70,
-  cacheTtlDays: 30,
-  negativeCacheTtlDays: 30
+  nutritionMinConfidence: 70,
+  cacheTtlDays: 30
 });
 
 // ---- claims ----
@@ -881,6 +896,7 @@ const NUTRIENT_NAMES = {
 };
 const NUTRIENT_RES = Object.fromEntries(Object.entries(NUTRIENT_NAMES).map(([k, n]) => [k, new RegExp(`\\b${n}${AMOUNT}`, 'gi')]));
 const ENERGY_RE = /\b(?:energy|calories?)\s*(?:\(\s*(kcal|cal|kj)\s*\))?\s*[:\-]?\s*(\d{1,5}(?:\.\d{1,2})?)\s*(kcal|cal|kj)?\b/gi;
+const CHOLESTEROL_RE = /\bcholesterol\s*[:\-]?\s*(\d{1,4}(?:\.\d{1,3})?)\s*(mg|g)\b/gi;
 function basisOf(text, m) {
   const win = text.slice(Math.max(0, m.index - 250), m.index + m[0].length + 250);
   return PER_100_RE.test(win) ? 'per-100' : PER_SERVING_RE.test(win) ? 'per-serving' : 'unknown';
@@ -924,7 +940,11 @@ function parseNutrition(texts) {
   const kcal = scan(texts, ENERGY_RE, (m) => (['kcal', 'cal'].includes(energyUnit(m)) ? Number(m[2]) : NaN), 5000);
   if (kcal) found['energy-kcal'] = kcal;
   const kj = scan(texts, ENERGY_RE, (m) => (energyUnit(m) === 'kj' ? Number(m[2]) : NaN), 30000);
-  if (kj) found['energy-kj'] = kj;  const nutriments = {};
+  if (kj) found['energy-kj'] = kj;
+  // Cholesterol is kept in mg, the unit of its Schedule I limits.
+  const chol = scan(texts, CHOLESTEROL_RE, (m) => Number(m[1]) * (m[2].toLowerCase() === 'g' ? 1000 : 1), 3000);
+  if (chol) found.cholesterol = chol;
+  const nutriments = {};
   for (const [key, { value, basis }] of Object.entries(found)) {
     if (basis === 'per-100') nutriments[`${key}_100g`] = value;
     else if (basis === 'per-serving') nutriments[`${key}_serving`] = value;
@@ -1044,8 +1064,6 @@ function asinFromPath(pathname) {
   return asinFromUrl('www.amazon.in', pathname || '', '');
 }
 const imageId = (u) => (u.split('/').pop() || '').split('.')[0];
-const SIZE_TOKEN_RE = /\._[A-Za-z0-9_,]+_\.(jpg|jpeg|png|webp)$/;
-const bigger = (u) => u.replace(SIZE_TOKEN_RE, '._SL1500_.$1');
 /** Product gallery image URLs on Amazon's image server, main image first. Never evaluates page script. */
 function readImageUrls(doc) {
   const found = [];
@@ -1055,7 +1073,7 @@ function readImageUrls(doc) {
     const raw = img.getAttribute('data-a-dynamic-image');
     if (raw && raw.length < 20000) {
       const best = Object.entries(JSON.parse(raw)).filter(([, d]) => Array.isArray(d)).sort((a, b) => b[1][0] * b[1][1] - a[1][0] * a[1][1])[0];
-      if (best) found.push(bigger(best[0]));
+      if (best) found.push(best[0]);
     }
     const hi = img.getAttribute('data-old-hires');
     if (hi) found.push(hi);
@@ -1070,12 +1088,14 @@ function readImageUrls(doc) {
   safe('image-thumbs', () => {
     for (const img of doc.querySelectorAll('#altImages img')) {
       const src = img.getAttribute('src');
-      if (src) found.push(bigger(src));
+      if (src) found.push(src);
     }
   }, null);
   const seen = new Set();
   const out = [];
-  for (const u of found) {
+  for (const raw of found) {
+    // Every source (dynamic-image, old-hires, hiRes/large, thumbnails) is read at its largest variant.
+    const u = largestImageUrl(raw);
     if (!IMAGE_URL_RE.test(u)) continue;
     const id = imageId(u);
     if (seen.has(id)) continue;
@@ -1149,6 +1169,207 @@ function readPage(doc, pathname, search) {
   return facts;
 }
 
+// ---- pack-nutrition ----
+// Reads a nutrition table from OCR lines of a pack image. Pure functions. Conservative: a row is kept only when its label,
+// number and unit are read clearly on a confident line, from the per-100 g / per-100 ml column, and the value is plausible.
+const HEADING_RE = /\bnutri\w{0,6}\s*(?:info\w*|facts?|values?|declaration)\b/i;
+const PER100_RE = /\bper\s*100\s*(g|gm|gms|ml)\b/i;
+const PER_SERVE_RE = /\bper\s*(?:serv\w*|portion)\b|\bserving\b/i;
+const NUMBER = String.raw`(nil|\d{1,4}(?:[.,]\d{1,3})?)`;
+const UNIT = String.raw`(kcal|kj|mcg|\u00b5g|\u03bcg|ug|mg|gm|g)`;
+const VALUE_RE = new RegExp(String.raw`^[\s|:;\-\u2013\u2014\[\]]*${NUMBER}\s*${UNIT}?(?![a-z0-9])`, 'i');
+const HINT_RE = new RegExp(String.raw`^\s*\(\s*${UNIT}\s*\)`, 'i');
+/** Row keys in the names the shared rules use. Rule units: g, except energy (kcal or kJ) and cholesterol (mg). */
+const PACK_ROWS = [
+  ['energy-kcal', 'Energy', /\b(?:energy|calories)\b/i],
+  ['proteins', 'Protein', /\bproteins?\b/i],
+  ['carbohydrates', 'Carbohydrate', /\b(?:total\s+)?carbohydrates?\b/i],
+  ['sugars', 'Total sugars', /(?<!added\s)(?<!added\s\s)\b(?:total\s+)?sugars?\b/i],
+  ['added-sugars', 'Added sugars', /\badded\s+sugars?\b/i],
+  ['fat', 'Total fat', /(?<!trans\s)(?<!trans-)(?<!saturated\s)\b(?:total\s+)?fats?\b/i],
+  ['saturated-fat', 'Saturated fat', /(?<![a-z])saturated\s+fat(?:ty\s+acids?|s)?\b/i],
+  ['trans-fat', 'Trans fat', /\btrans[\s-]*fat(?:ty\s+acids?|s)?\b/i],
+  ['cholesterol', 'Cholesterol', /\bcholesterol\b/i],
+  ['sodium', 'Sodium', /\bsodium\b/i],
+  ['salt', 'Salt', /\bsalt\b/i],
+  ['fiber', 'Dietary fibre', /\b(?:dietary\s+)?fib(?:re|er)\b/i]
+];
+const PACK_ROW_NAMES = Object.fromEntries(PACK_ROWS.map(([k, n]) => [k, n]));
+// Highest plausible value per 100 g or 100 ml, in rule units.
+const MAX = { 'energy-kcal': 900, 'energy-kj': 3800, cholesterol: 3000, sodium: 40 };
+const PARTS = [['saturated-fat', 'fat'], ['trans-fat', 'fat'], ['sugars', 'carbohydrates'], ['added-sugars', 'sugars']];
+const toLines = (input, conf) => (typeof input === 'string' ? input.split(/\r?\n/).map((t) => ({ t, c: conf })) : (Array.isArray(input) ? input : []))
+  .filter((l) => l && typeof l.t === 'string').map((l) => ({ t: l.t.normalize('NFKC'), c: Number(l.c) || 0 }));
+/** True when the text has a nutrition table heading ('Nutrition(al) Information', 'Nutrition Facts', ...). */
+function hasNutritionHeading(text) { return HEADING_RE.test(String(text || '')); }
+function labelAt(line) {
+  let best = null;
+  for (const [key, name, rx] of PACK_ROWS) {
+    const m = rx.exec(line);
+    if (m && (!best || m.index < best.index || (m.index === best.index && m[0].length > best.len))) best = { key, name, index: m.index, len: m[0].length, end: m.index + m[0].length };
+  }
+  return best;
+}
+function readValues(rest) {
+  const out = [];
+  let hint = null;
+  const h = HINT_RE.exec(rest);
+  if (h) { hint = h[1].toLowerCase(); rest = rest.slice(h[0].length); }
+  for (let i = 0; i < 3; i++) {
+    const m = VALUE_RE.exec(rest);
+    if (!m) break;
+    const nil = /^nil$/i.test(m[1]);
+    out.push({ value: nil ? 0 : Number(m[1].replace(',', '.')), unit: m[2] ? m[2].toLowerCase().replace(/^(?:\u00b5g|\u03bcg|ug)$/, 'mcg').replace(/^gm$/, 'g') : null, raw: m[0].trim() });
+    rest = rest.slice(m[0].length);
+  }
+  return { values: out, hint };
+}
+/** The value in rule units, or null when the unit does not fit the row or is missing for a non-zero value. */
+function ruleValue(key, v, hint) {
+  const unit = v.unit || hint;
+  if (!Number.isFinite(v.value)) return null;
+  if (key === 'energy-kcal') {
+    if (unit === 'kcal') return { key, value: v.value, unit: 'kcal' };
+    if (unit === 'kj') return { key: 'energy-kj', value: v.value, unit: 'kJ' };
+    return v.value === 0 ? { key, value: 0, unit: 'kcal' } : null;
+  }
+  if (unit === 'kcal' || unit === 'kj') return null;
+  if (!unit) return v.value === 0 ? { key, value: 0, unit: key === 'cholesterol' ? 'mg' : 'g' } : null;
+  const grams = unit === 'g' ? v.value : unit === 'mg' ? v.value / 1000 : v.value / 1e6;
+  return key === 'cholesterol' ? { key, value: grams * 1000, unit } : { key, value: grams, unit };
+}
+/**
+ * Parses a nutrition table. lines: [{t: text, c: confidence 0-100}] (Tesseract lines) or a plain string (every line gets `conf`).
+ * Returns null when no 'per 100 g/ml' column header is read. Otherwise
+ * { heading: bool, basis: 'per 100 g'|'per 100 ml', rows: [{ key, name, per100: {value, unit}, perServe?: {value, unit}, rule: {key, value}, text, conf }] }.
+ * Columns: the per-100 column is taken by its position in the header. A per-serve value is kept only when it has a unit;
+ * a bare number in that column is a % RDA and is ignored. Lines below `minConf`, implausible values and repeated rows
+ * with different values are dropped.
+ */
+function parsePackNutrition(input, { minConf = 70, conf = 100 } = {}) {
+  const lines = toLines(input, conf);
+  const heading = lines.some((l) => HEADING_RE.test(l.t));
+  const hi = lines.findIndex((l) => PER100_RE.test(l.t));
+  if (hi < 0) return null;
+  const header = lines[hi].t;
+  const p100 = PER100_RE.exec(header);
+  const ps = PER_SERVE_RE.exec(header);
+  const per100First = !ps || p100.index < ps.index;
+  const basis = /ml/i.test(p100[1]) ? 'per 100 ml' : 'per 100 g';
+  const found = new Map();
+  const conflicted = new Set();
+  for (const l of lines.slice(hi + 1, hi + 60)) {
+    if (l.c < minConf) continue;
+    const lab = labelAt(l.t);
+    if (!lab) continue;
+    const { values, hint } = readValues(l.t.slice(lab.end));
+    if (!values.length) continue;
+    const v100 = per100First ? values[0] : values[1];
+    const vServe = per100First ? values[1] : values[0];
+    if (!v100) continue;
+    const rule = ruleValue(lab.key, v100, hint);
+    if (!rule || !(rule.value >= 0) || rule.value > (MAX[rule.key] != null ? MAX[rule.key] : 100)) continue;
+    const row = { key: rule.key, name: rule.key === 'energy-kj' ? 'Energy' : lab.name, per100: { value: v100.value, unit: rule.unit }, rule: { key: rule.key, value: rule.value }, text: l.t.trim().slice(0, 160), conf: Math.round(l.c) };
+    if (vServe && vServe.unit && ps) {
+      const s = ruleValue(lab.key, vServe, hint);
+      if (s && s.key === rule.key) row.perServe = { value: vServe.value, unit: s.unit };
+    }
+    const prev = found.get(rule.key);
+    if (prev && Math.abs(prev.rule.value - rule.value) > 1e-9) conflicted.add(rule.key);
+    else if (!prev) found.set(rule.key, row);
+  }
+  for (const k of conflicted) found.delete(k);
+  for (const [part, whole] of PARTS) {
+    const p = found.get(part); const w = found.get(whole);
+    if (p && w && p.rule.value > w.rule.value + 1e-9) found.delete(part);
+  }
+  return { heading, basis, rows: [...found.values()] };
+}
+/** True when the lines hold a nutrition table with at least one clear row (two rows when no heading was read). */
+function isNutritionTable(input, opts) {
+  const t = parsePackNutrition(input, opts);
+  return Boolean(t && t.rows.length >= (t.heading ? 1 : 2));
+}
+
+// ---- ocr-hits ----
+// What counts as "found" in OCR text of a pack image: an ingredients list, a nutrition table, the Reg 6(1)(b) statement.
+// Pure functions, shared by the offscreen page (to know when to stop scanning) and the content script (to use the text).
+/** Levenshtein distance, capped: returns max + 1 as soon as the distance is known to exceed max. */
+function editDistance(a, b, max = 3) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let low = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (cur[j] < low) low = cur[j];
+    }
+    if (low > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// A word that reads like "ingredient(s)" (OCR swaps l/I/1/| for i and misreads a few letters), directly followed by a colon
+// or a semicolon. A heading with no colon is never a hit: that is how marketing banners ("Ingredients, Endless nourishment") look.
+const HEAD_WORD_RE = /(^|[^A-Za-z])([iIlL1|][A-Za-z1|]{6,11})[ \t]*[:;]/g;
+function headingWord(w) {
+  const x = w.toLowerCase().replace(/[1|]/g, 'i').replace(/^l/, 'i');
+  if (!x.startsWith('in')) return false;
+  return editDistance(x, 'ingredients', 3) <= (x.length >= 9 ? 3 : 1) || editDistance(x, 'ingredient', 2) <= 2;
+}
+/** Index of the first ingredients heading in OCR text: { start, end } (end is just after the colon), or null. */
+function findIngredientsHeading(text) {
+  const t = String(text || '');
+  HEAD_WORD_RE.lastIndex = 0;
+  let m;
+  while ((m = HEAD_WORD_RE.exec(t))) {
+    if (headingWord(m[2])) return { start: m.index + m[1].length, end: m.index + m[0].length };
+  }
+  return null;
+}
+// The ingredients list ends at a sentence end, at a line break (unless the line ends mid-list), or at the next label heading.
+const NEXT_HEADING_RE = /\b(?:store|storage|stored|mfd|mkt|manufactured|marketed|net\s*(?:qty|quantity|wt|weight|content)?|nutri\w*|allergen\w*|best\s+before|use\s+by|customer\s+care|consumer\s+care|fssai|lic(?:ence|ense)?\.?\s*no|lic)\b/i;
+/** The text of the list after a heading, cut at its end. Returns '' when nothing usable follows. */
+const HEADING_START_RE = new RegExp('^' + NEXT_HEADING_RE.source, 'i');
+function listAfterHeading(text, end) {
+  const rest = String(text || '').slice(end, end + 2500).replace(/^[ \t]*\n/, '');
+  const lines = rest.split('\n');
+  let out = lines[0];
+  for (let i = 1; i < lines.length; i++) {
+    const next = lines[i].trim();
+    if (!next || HEADING_START_RE.test(next)) break;
+    const continues = /[,(&/\-]$|\band$/i.test(out.trimEnd()) || /^[a-z0-9(]/.test(next);
+    if (!continues) break;
+    out += ' ' + next;
+  }
+  const stop = NEXT_HEADING_RE.exec(out);
+  if (stop && stop.index > 0) out = out.slice(0, stop.index);
+  const sentence = /\.(?=\s+[A-Z])(?<!\d\.)/.exec(out);
+  if (sentence) out = out.slice(0, sentence.index + 1);
+  return out.replace(/\s+/g, ' ').trim();
+}
+/** A hit is an ingredients heading with a colon followed by at least one item (single-ingredient lists count). */
+function isIngredientsHit(text) {
+  const h = findIngredientsHeading(text);
+  if (!h) return false;
+  const list = listAfterHeading(text, h.end);
+  return list.split(/[,;]/).some((tok) => (tok.match(/[A-Za-z]/g) || []).length >= 3);
+}
+/** A hit is a nutrition table with at least one clearly read per-100 row. lines: Tesseract lines [{t, c}] (or text). */
+function isNutritionHit(lines, minConf) {
+  return isNutritionTable(lines, minConf == null ? undefined : { minConf });
+}
+const DISCLAIMER_WORDS = ['naturally', 'occurring', 'sugars'];
+/** True when OCR text holds "(contains) naturally occurring sugar(s)", allowing up to 2 OCR errors per word. */
+function findDisclaimer(text) {
+  const words = String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  for (let i = 0; i + 2 < words.length; i++) {
+    if (DISCLAIMER_WORDS.every((w, k) => editDistance(words[i + k], w, 2) <= 2)) return true;
+  }
+  return false;
+}
+
 // ---- ocr-text ----
 // Cleans raw OCR text so that the normal ingredients reader can use it. Pure functions.
 const NOT_JOINED = new Set(['and', 'the', 'for', 'with', 'from', 'per', 'may', 'not', 'are', 'but', 'can', 'all', 'use', 'rich', 'complex', 'source', 'vitamin', 'contains']);
@@ -1166,7 +1387,11 @@ function cleanOcrText(raw) {
 }
 /** { text, truncated, snippet } of the ingredients block in OCR text, or null. */
 function ocrIngredients(raw) {
-  const found = extractIngredients(cleanOcrText(raw));
+  const t = cleanOcrText(raw);
+  const h = findIngredientsHeading(t);
+  if (!h) return null;
+  // The list ends at a sentence end, a line break that does not continue the list, or the next label heading.
+  const found = extractIngredients('Ingredients: ' + listAfterHeading(t, h.end));
   return found ? { text: found.text, truncated: found.truncated, snippet: clip(found.text, SNIPPET_MAX) } : null;
 }
 
@@ -1264,10 +1489,22 @@ function assessDifference(pageText, packText) {
 
 const TIER_ORDER = { mismatch: 0, note: 1, info: 2, 'cannot-check': 3, none: 4 };
 const CLAIM_ORDER = CLAIM_IDS;
-// Claims judged from the ingredients text. The others are judged from nutrition values on the page, or cannot be checked from text.
+// Claims judged from the ingredients text. The others are judged from nutrition values on the page (or read from the pack
+// image), or cannot be checked from text.
 const INGREDIENT_CLAIMS = new Set(['no-added-sugar', 'no-preservatives', 'no-added-salt']);
-const NUTRITION_CLAIMS = new Set([...Object.keys(NUTRIENT_CLAIMS), 'high-protein', 'protein-source']);
+const NUTRITION_CLAIMS = new Set([...Object.keys(NUTRIENT_CLAIMS), 'high-protein', 'protein-source', 'cholesterol']);
 const FLAG_TIERS = new Set(['added-sugar', 'preservative', 'added-salt', 'salty-ingredient', 'salt-substitute', 'below-threshold', 'above-threshold']);
+// Schedule I item 3. The shared rules hold cholesterol as a lab-only claim; on Amazon a declared value (page or pack) can be
+// compared with the limit through the shared nutrient check. Only the cholesterol value is checked.
+const CHOLESTEROL_SPECS = {
+  low: { item: 3, title: 'Low cholesterol', noun: 'cholesterol', unit: 'mg', nutrient: 'cholesterol', cmp: 'max', limits: { per100g: 20, per100ml: 10 } },
+  free: { item: 3, title: 'Cholesterol free', noun: 'cholesterol', unit: 'mg', nutrient: 'cholesterol', cmp: 'max', limits: { per100g: 5, per100ml: 5 } }
+};
+const cholesterolSpec = (phrase) => (/\blow\b/i.test(phrase || '') ? CHOLESTEROL_SPECS.low : CHOLESTEROL_SPECS.free);
+const CHOLESTEROL_RULE = Object.freeze({
+  ...RULES.cholesterol,
+  text: 'A "cholesterol free" claim needs not more than 5 mg cholesterol per 100 g (solids) or 100 ml (liquids); a "low cholesterol" claim needs not more than 20 mg per 100 g (solids) or 10 mg per 100 ml (liquids). ClaimCheck compares the declared cholesterol value only, from the page or the pack image; no declared value means "Cannot check".'
+});
 function userTier(ruleTier) {
   if (FLAG_TIERS.has(ruleTier)) return 'mismatch';
   if (ruleTier === 'info') return 'info';
@@ -1277,6 +1514,13 @@ function termKind(claim, finding) {
   if (finding.tier === 'info') return 'sweetener';
   if (claim === 'no-preservatives' && finding.tier === 'debatable') return 'acidity-regulator';
   return finding.tier;
+}
+/** The shared rules were written for another data source; their wording is adapted to an Amazon page (or a pack image read). */
+function pageWording(term, fromPack = false) {
+  return String(term || '')
+    .replace(/ on OFF\b/g, fromPack ? ' on the pack image read' : ' on this page')
+    .replace(/\bthe OFF ingredient list\b/g, 'the ingredient list')
+    .replace(/\bin OFF text\b/g, 'in the page text');
 }
 /** Display text for a rule term, taken from the original-case ingredients when it can be found. */
 function displayTerm(ingredientText, term) {
@@ -1294,6 +1538,13 @@ function infoTerm(ingredientText, finding) {
   const word = m ? m[1].split(' ')[0] : '';
   const shown = word ? displayTerm(ingredientText, word) : '';
   return { text: finding.term, kind: 'sweetener', ...(shown && shown.toLowerCase() === word.toLowerCase() ? { mark: shown } : {}) };
+}
+/** The Reg 6(1)(b) note: page text only, found on a pack image, or looked for on every pack image and not found. */
+function disclaimerDetail(term, facts) {
+  const d = facts.packDisclaimer;
+  if (d && d.found) return { text: term, kind: 'disclaimer-pack', imageIndex: d.imageIndex };
+  if (d && d.found === false) return { text: term, kind: 'disclaimer-none' };
+  return { text: term, kind: 'disclaimer' };
 }
 function evaluateTextClaim(c, facts, base) {
   const text = facts.ingredients.text;
@@ -1315,33 +1566,49 @@ function evaluateTextClaim(c, facts, base) {
   }
   const out = [];
   if (groups.mismatch.length) out.push({ ...base, tier: 'mismatch', terms: groups.mismatch });
-  if (groups.note.length || disclaimer) out.push({ ...base, tier: 'note', terms: groups.note, ...(disclaimer ? { detail: { text: disclaimer, kind: 'disclaimer' } } : {}) });
+  if (groups.note.length || disclaimer) out.push({ ...base, tier: 'note', terms: groups.note, ...(disclaimer ? { detail: disclaimerDetail(pageWording(disclaimer), facts) } : {}) });
   if (groups.info.length) out.push({ ...base, tier: 'info', terms: groups.info });
-  if (!out.length && cannot) out.push(cannotCheck(base, 'rule-note', { text: cannot }));
+  if (!out.length && cannot) out.push(cannotCheck(base, 'rule-note', { text: pageWording(cannot) }));
   if (!out.length) out.push({ ...base, tier: 'none', terms: [] });
   return out;
 }
 // Value keys the shared rules read for each nutrient claim (a fallback key is listed second).
 function nutrientKeys(claim) {
   if (claim === 'high-protein' || claim === 'protein-source') return ['proteins'];
+  if (claim === 'cholesterol') return ['cholesterol'];
   const n = NUTRIENT_CLAIMS[claim].nutrient;
   if (n === 'energy-kcal') return ['energy-kcal', 'energy-kj'];
   if (n === 'sodium') return ['sodium', 'salt'];
   return [n];
 }
+/** Per-100 values read from the pack image for these keys: { nutriments, rows } or null. */
+function packValues(pack, keys) {
+  if (!pack || !Array.isArray(pack.rows)) return null;
+  const rows = keys.map((k) => pack.rows.find((r) => r.rule && r.rule.key === k)).filter(Boolean);
+  if (!rows.length) return null;
+  return { nutriments: Object.fromEntries(rows.map((r) => [`${r.rule.key}_100g`, r.rule.value])), rows };
+}
+const fmtNum = (x) => String(Math.round(x * 1000) / 1000);
 function evaluateNutrition(c, facts, base) {
   const { found, nutriments } = parseNutrition(facts.nutritionTexts);
   const qty = parseQuantity(facts.meta && facts.meta.netQuantity);
   const keys = nutrientKeys(c.claim);
   const have = keys.filter((k) => found[k]);
   const comparable = keys.filter((k) => found[k] && found[k].basis === 'per-100');
-  const nutr = { ...nutriments };
+  let nutr = { ...nutriments };
+  // Without a per-100 value on the page, a clearly read pack-image row is used instead, marked as read from the pack.
+  const pack = comparable.length ? null : packValues(facts.packNutrition, keys);
+  if (pack) nutr = pack.nutriments;
+  const usable = comparable.length > 0 || Boolean(pack);
+  const at = pack ? { ...base, viaOcr: true, fromPack: { imageIndex: facts.packNutrition.imageIndex, basis: facts.packNutrition.basis, rows: pack.rows.map((r) => ({ name: r.name, value: r.per100.value, unit: r.per100.unit, text: r.text })) } } : base;
   // Schedule I Note 2: 1 kcal = 4.2 kJ. For energy claims the shared rule converts and says so.
   if (c.claim !== 'low-energy' && c.claim !== 'energy-free' && nutr['energy-kcal_100g'] == null && nutr['energy-kj_100g'] != null) nutr['energy-kcal_100g'] = nutr['energy-kj_100g'] / 4.2;
-  const product = { code: facts.asin || '', claims: [c.claim], nutriments: nutr, ingredients_text: facts.ingredients.text || '', ...(qty ? { quantity: qty.normalized } : {}) };
-  // Without a per-100 value there is nothing comparable: the shared rule would only say "no value", so ask only for its sweetener notes.
-  if (!comparable.length) product.nutriments = {};
-  const findings = checkProduct(product);
+  const product = { code: facts.asin || '', claims: [c.claim], nutriments: nutr, ingredients_text: facts.ingredients.text || '', product_name: facts.titleText || '', ...(qty ? { quantity: qty.normalized } : {}) };
+  // Without a usable per-100 value there is nothing comparable: the shared rule would only say "no value", so ask only for its sweetener notes.
+  if (!usable) product.nutriments = {};
+  const findings = c.claim === 'cholesterol'
+    ? (usable ? checkNutrientClaim(cholesterolSpec(c.phrase), product).map((f) => ({ ...f, claim: c.claim })) : [])
+    : checkProduct(product);
   const out = [];
   const infos = [];
   const seen = new Set();
@@ -1350,19 +1617,19 @@ function evaluateNutrition(c, facts, base) {
       if (!seen.has(f.term)) { seen.add(f.term); infos.push(infoTerm(facts.ingredients.text || '', f)); }
       continue;
     }
-    if (!comparable.length) continue;
+    if (!usable) continue;
     const tier = f.tier === 'cannot-check' ? 'cannot-check' : userTier(f.tier);
-    if (tier === 'cannot-check') out.push(cannotCheck(base, 'rule-note', { text: f.term }));
-    else out.push({ ...base, tier, terms: [], detail: { text: f.term } });
+    if (tier === 'cannot-check') out.push(cannotCheck(at, 'rule-note', { text: pageWording(f.term, Boolean(pack)) }));
+    else out.push({ ...at, tier, terms: [], detail: { text: pageWording(f.term, Boolean(pack)) } });
   }
-  if (!comparable.length) out.push(cannotCheck(base, have.length ? 'nutrition-basis-unclear' : 'no-nutrition'));
-  else if (!out.length) out.push({ ...base, tier: 'none', terms: [] });
+  if (!usable) out.push(cannotCheck(base, c.claim === 'cholesterol' && !have.length ? 'needs-declared-value' : have.length ? 'nutrition-basis-unclear' : 'no-nutrition'));
+  else if (!out.length) out.push({ ...at, tier: 'none', terms: [], ...(pack ? { detail: { text: pack.rows.map((r) => `${r.name.toLowerCase()} ${fmtNum(r.per100.value)} ${r.per100.unit} ${facts.packNutrition.basis}`).join('; ') } } : {}) });
   if (infos.length) out.push({ ...base, tier: 'info', terms: infos });
   return out;
 }
 function evaluateLab(c, base) {
   const [f] = checkProduct({ code: '', claims: [c.claim] });
-  return [cannotCheck(base, 'needs-lab', { text: f.term })];
+  return [cannotCheck(base, 'needs-lab', { text: pageWording(f.term) })];
 }
 /** Returns Result[]. An empty array means: show nothing. */
 function evaluate(facts) {
@@ -1372,7 +1639,8 @@ function evaluate(facts) {
   for (const c of claims) {
     const check = INGREDIENT_CLAIMS.has(c.claim) ? 'ingredients' : NUTRITION_CLAIMS.has(c.claim) ? 'nutrition' : 'lab';
     const viaOcr = c.confidence === 'from-image' || (check === 'ingredients' && facts.ingredients.source === 'ocr');
-    const base = { claim: c.claim, claimPhrase: c.phrase, claimSources: c.sources, confidence: c.confidence, viaOcr, rule: RULES[c.claim], check };
+    const rule = c.claim === 'cholesterol' ? CHOLESTEROL_RULE : RULES[c.claim];
+    const base = { claim: c.claim, claimPhrase: c.phrase, claimSources: c.sources, confidence: c.confidence, viaOcr, rule, check };
     try {
       let r;
       if (INGREDIENT_CLAIMS.has(c.claim)) r = evaluateTextClaim(c, facts, base);
@@ -1385,11 +1653,12 @@ function evaluate(facts) {
       results.push(cannotCheck(base, 'read-error'));
     }
   }
-  // Never report "no conflict" from OCR text that was read with low confidence.
+  // Never report "no conflict" from OCR ingredients text that was read with low confidence. Pack nutrition rows have their own
+  // confidence floor (each row's line), so they are not affected.
   const minConf = OCR_CONFIG.negativeClaimMinConfidence;
   for (let i = 0; i < results.length; i++) {
     const r = results[i];
-    if (r.viaOcr && r.tier === 'none' && !(facts.ocrConfidence >= minConf)) results[i] = cannotCheck(r, 'ocr-low-confidence');
+    if (r.viaOcr && !r.fromPack && r.tier === 'none' && !(facts.ocrConfidence >= minConf)) results[i] = cannotCheck(r, 'ocr-low-confidence');
   }
   const claimRank = (r) => CLAIM_ORDER.indexOf(r.claim);
   return results.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || claimRank(a) - claimRank(b));
@@ -1558,11 +1827,14 @@ async function saveFeedback(record) {
 // ---- ocr-client ----
 // Content-script side of OCR: one port to the service worker per job. Messages carry text only.
 const OCR_PORT = 'claimcheck-ocr';
+const MAX_LINES = 300;
+const cleanLines = (lines) => (Array.isArray(lines) ? lines.slice(0, MAX_LINES).filter((l) => l && typeof l.t === 'string').map((l) => ({ t: l.t.slice(0, 200), c: Number(l.c) || 0 })) : null);
 /**
- * handlers: { onProgress({pass,index,total}), onText({pass,index,text}), onFound({index}), onDone({found}), onError(code) }.
+ * handlers: { onProgress({pass,index,total}), onText({pass,index,text,confidence,lines}), onFound({index,kinds}), onDone({found,kinds,scanned}), onError(code) }.
+ * job: optional { want: {ingredients, nutrition, disclaimer}, skip: [1-based image indices already read] }.
  * Returns { cancel }. Cancel stops the job and calls no handler.
  */
-function startOcr(urls, handlers, api = globalThis.chrome) {
+function startOcr(urls, handlers, api = globalThis.chrome, job = null) {
   let finished = false;
   let port = null;
   const fail = (code) => { if (finished) return; finished = true; handlers.onError(code); };
@@ -1575,13 +1847,15 @@ function startOcr(urls, handlers, api = globalThis.chrome) {
   port.onMessage.addListener((msg) => {
     if (finished || !msg || typeof msg !== 'object') return;
     if (msg.type === 'progress') handlers.onProgress({ pass: msg.pass, index: msg.index, total: msg.total });
-    else if (msg.type === 'text' && typeof msg.text === 'string') handlers.onText({ pass: msg.pass, index: msg.index, text: msg.text, confidence: Number(msg.confidence) || 0 });
-    else if (msg.type === 'found') handlers.onFound({ index: msg.index });
-    else if (msg.type === 'done') { finished = true; handlers.onDone({ found: Boolean(msg.found) }); }
+    else if (msg.type === 'text' && typeof msg.text === 'string') {
+      const lines = cleanLines(msg.lines);
+      handlers.onText({ pass: msg.pass, index: msg.index, text: msg.text, confidence: Number(msg.confidence) || 0, ...(lines ? { lines } : {}) });
+    } else if (msg.type === 'found') handlers.onFound({ index: msg.index, kinds: Array.isArray(msg.kinds) ? msg.kinds.map(String) : ['ingredients'] });
+    else if (msg.type === 'done') { finished = true; handlers.onDone({ found: Boolean(msg.found), kinds: Array.isArray(msg.kinds) ? msg.kinds.map(String) : [], scanned: Number(msg.scanned) || 0 }); }
     else if (msg.type === 'error') fail(String(msg.error || 'failed').slice(0, 40));
   });
   port.onDisconnect.addListener(() => fail('disconnected'));
-  port.postMessage({ type: 'start', urls });
+  port.postMessage({ type: 'start', urls, ...(job && job.want ? { want: job.want } : {}), ...(job && job.skip ? { skip: job.skip } : {}) });
   return { cancel() { if (finished) return; finished = true; try { port.disconnect(); } catch (e) { /* already closed */ } } };
 }
 
@@ -1620,7 +1894,17 @@ const STRINGS = {
   readImages: 'Read pack images',
   reread: 'Re-read',
   compare: 'Compare with pack',
-  comparing: 'Reading the pack image to compare',
+  comparing: 'Checking pack',
+  matchPack: 'Ingredients match pack (read by OCR \u2014 check the photo)',
+  consistentPack: 'Consistent with claim (read from pack \u2014 check the photo)',
+  packRead: 'Read on the pack:',
+  packNutritionTitle: 'Nutrition from pack (read by OCR \u2014 check the photo)',
+  packNutritionNote: 'Only rows read clearly are shown. Unclear rows are left out.',
+  packNutritionNone: 'No nutrition table was read clearly from the pack images.',
+  differsTag: 'differs',
+  disclaimerPack: 'Pack shows "Contains naturally occurring sugars" (read by OCR; check the image).',
+  disclaimerNone: 'The statement "CONTAINS NATURALLY OCCURRING SUGARS" that Reg 6(1)(b) asks for when sugars are naturally present was not found on the page or the pack images read (OCR may miss small text).',
+  rulesLabel: 'ClaimCheck rules',
   differs: 'Differs from pack text read by OCR. OCR may contain errors; check the photo.',
   sameAsPack: 'No differences found against the pack text read by OCR. OCR may contain errors; check the photo.',
   onPack: 'On the pack image, not in the page text:',
@@ -1633,6 +1917,7 @@ const REASON_TEXT = {
   'no-ingredients': 'Cannot check: no ingredients text on this page. The label may be in images. Check the pack photo.',
   'no-nutrition': 'Cannot check: nutrition not on page',
   'nutrition-basis-unclear': 'Cannot check: the value is on the page but not stated per 100 g or per 100 ml',
+  'needs-declared-value': 'Cannot check: cholesterol needs a declared value (at most 5 mg per 100 g for "free", 20 mg for "low"); none on this page',
   'read-error': 'Cannot check: ClaimCheck could not read this page',
   'ocr-low-confidence': 'Could not verify: the pack image text was read with low confidence. Check the pack photo.'
 };
@@ -1643,6 +1928,7 @@ const KIND_TEXT = {
   'acidity-regulator': 'acidity regulator in most products'
 };
 const SOURCE_TEXT = { 'important-information': 'Important information', 'product-description': 'Product description', 'aplus-text': 'A+ text', 'product-details': 'Product details', ocr: 'Pack image (OCR)' };
+const DISCLAIMER_TEXT = { disclaimer: STRINGS.disclaimer, 'disclaimer-pack': STRINGS.disclaimerPack, 'disclaimer-none': STRINGS.disclaimerNone };
 const SYMBOL = { mismatch: '!', note: 'i', info: 'i', 'cannot-check': '?', none: '\u2713' };
 const MAX_TERMS_SHOWN = 6;
 const ATTR_OK = /^(class|role|type|aria-[a-z-]+|data-cc-[a-z-]+|tabindex|open|for|id|name|value|maxlength|rows|checked)$/;
@@ -1684,6 +1970,10 @@ summary { cursor: pointer; }
 .pill[data-cc-differ="1"] { border-style: dashed; border-color: #6a3fa0; }
 .chip { display: inline-block; border: 1px solid #5f6368; border-radius: 999px; padding: 0 8px; margin: 0 4px 2px 0; font-size: 11px; background: #f1f3f4; }
 pre.snip { white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace; background: #f6f6f6; padding: 4px; margin: 4px 0; }
+.matchnote { border: 1px solid #1e6b35; background: #eaf6ee; border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+table.nut { border-collapse: collapse; font-size: 12px; margin: 4px 0; }
+table.nut th, table.nut td { border: 1px solid #c4c7c5; padding: 1px 6px; text-align: left; }
+table.nut tr[data-cc-differs="1"] td { background: #fde7d9; }
 .foot { border-top: 1px solid #c4c7c5; padding-top: 6px; margin-top: 6px; font-size: 12px; color: #404040; }
 `;
 
@@ -1724,8 +2014,10 @@ function termParts(terms, withKind) {
 function resultSentence(r) {
   const q = `label says '${r.claimPhrase}'`;
   const mm = r.viaOcr ? 'Possible mismatch (from image)' : 'Possible mismatch';
-  const disclaimer = r.detail && r.detail.kind === 'disclaimer' ? ' ' + STRINGS.disclaimer : '';
-  if (r.tier === 'mismatch' && r.detail) return [`${mm}: ${q}, page shows ${r.detail.text}. ${STRINGS.checkPhoto}`];
+  const kind = r.detail && r.detail.kind;
+  const disclaimer = DISCLAIMER_TEXT[kind] ? ' ' + DISCLAIMER_TEXT[kind] : '';
+  if (r.tier === 'mismatch' && r.detail) return [`${mm}: ${q}, ${r.fromPack ? 'pack image shows' : 'page shows'} ${r.detail.text}. ${STRINGS.checkPhoto}`];
+  if (r.tier === 'none' && r.fromPack) return [`${STRINGS.consistentPack}: ${q}; pack image shows ${r.detail ? r.detail.text : 'a value within the limit'}.`];
   if (r.tier === 'mismatch') return [`${mm}: ${q}, ingredients list `, ...termParts(r.terms, false), `. ${STRINGS.checkPhoto}`];
   if (r.tier === 'note' && r.terms.length) return [`Note: ${q}; ingredients also list `, ...termParts(r.terms, true), `.${disclaimer} ${STRINGS.checkPhoto}`];
   if (r.tier === 'note') return [`Note: ${q}.${disclaimer || ' ' + r.detail.text + '.'} ${STRINGS.checkPhoto}`];
@@ -1743,6 +2035,7 @@ function pillText(results) {
   if (n('note')) return `ClaimCheck: note (${n('note')})`;
   if (n('info')) return `ClaimCheck: info (${n('info')})`;
   if (n('cannot-check')) return 'ClaimCheck: cannot check';
+  if (results.some((r) => r.fromPack)) return 'ClaimCheck: no conflict found (pack read by OCR)';
   return 'ClaimCheck: no conflict found in text';
 }
 function buildForm(doc, ctx, state, onDone, uid) {
@@ -1792,6 +2085,19 @@ function buildBlock(doc, r, ctx, facts, uid, withRule) {
   const body = el(doc, 'div');
   body.appendChild(sentence(doc, resultSentence(r)));
   if (r.tier === 'cannot-check') body.appendChild(el(doc, 'p', { cls: 'small', text: `Claim: '${r.claimPhrase}'` }));
+  const act = ctx.actions || {};
+  if (r.fromPack) {
+    for (const x of r.fromPack.rows || []) body.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.packRead} "${x.text}" (gallery image ${r.fromPack.imageIndex})` }));
+    if (act.openImage) body.appendChild(button(doc, STRINGS.openImage, () => act.openImage(r.fromPack.imageIndex)));
+  }
+  if (r.detail && r.detail.kind === 'disclaimer-pack' && r.detail.imageIndex) {
+    body.appendChild(el(doc, 'p', { cls: 'small', text: `Read from gallery image ${r.detail.imageIndex}.` }));
+    if (act.openImage) body.appendChild(button(doc, STRINGS.openImage, () => act.openImage(r.detail.imageIndex)));
+  }
+  if (r.tier === 'cannot-check' && r.check === 'nutrition' && ctx.job) {
+    if (ctx.job.phase === 'running') body.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.reading}\u2026`, attrs: { role: 'status' } }));
+    else if (ctx.job.phase === 'done' && !(facts.packNutrition && facts.packNutrition.rows && facts.packNutrition.rows.length)) body.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.packNutritionNone }));
+  }
   row.appendChild(body);
   block.appendChild(row);
   if (r.tier === 'mismatch' || r.tier === 'note') {
@@ -1897,6 +2203,59 @@ function buildIngredients(doc, facts, results, ctx) {
   if (bits.length) d.appendChild(el(doc, 'p', { cls: 'small', text: bits.join(', ') }));
   return d;
 }
+/** Footer: the public name of the rules and the first 7 characters of the rules file's sha256. */
+function footerText(info) {
+  const sha = String((info && info.rulesSha256) || '').slice(0, 7);
+  return `${STRINGS.footer} Rules: ${STRINGS.rulesLabel} ${sha}.`;
+}
+const fmtValue = (x) => String(Math.round(x * 1000) / 1000);
+// Page values come in rule units (g, energy kcal or kJ, cholesterol mg); they are shown in the unit the pack row used.
+function inUnit(ruleValue, key, unit) {
+  if (key === 'energy-kcal' || key === 'energy-kj' || key === 'cholesterol') return key === 'cholesterol' && unit === 'g' ? ruleValue / 1000 : ruleValue;
+  return unit === 'mg' ? ruleValue * 1000 : unit === 'mcg' ? ruleValue * 1e6 : ruleValue;
+}
+const TOLERANCE = { 'energy-kcal': 5, 'energy-kj': 20, cholesterol: 1, sodium: 0.005 };
+/** True when a page value and a pack value (both in rule units) differ by more than a small tolerance. */
+function valuesDiffer(key, a, b) {
+  const abs = TOLERANCE[key] != null ? TOLERANCE[key] : 0.1;
+  return Math.abs(a - b) > Math.max(abs, 0.05 * Math.max(Math.abs(a), Math.abs(b)));
+}
+/** Rows for the pack nutrition table: [{ name, pack, serve, page, differs }] with display strings. Pure. */
+function packNutritionRows(pack, nutritionTexts) {
+  if (!pack || !Array.isArray(pack.rows)) return [];
+  const page = parseNutrition(nutritionTexts || []).found;
+  return pack.rows.map((r) => {
+    const p = page[r.rule.key];
+    const pageVal = p && p.basis === 'per-100' ? p.value : null;
+    return {
+      key: r.rule.key, name: r.name,
+      pack: `${fmtValue(r.per100.value)} ${r.per100.unit}`,
+      serve: r.perServe ? `${fmtValue(r.perServe.value)} ${r.perServe.unit}` : '',
+      page: pageVal == null ? '' : `${fmtValue(inUnit(pageVal, r.rule.key, r.per100.unit))} ${r.per100.unit}`,
+      differs: pageVal != null && valuesDiffer(r.rule.key, pageVal, r.rule.value)
+    };
+  });
+}
+function buildPackNutrition(doc, facts, ctx) {
+  const pack = facts.packNutrition;
+  const rows = packNutritionRows(pack, facts.nutritionTexts);
+  if (!rows.length) return null;
+  const d = el(doc, 'details', { cls: 'packnut', attrs: { open: '' } });
+  d.appendChild(el(doc, 'summary', { text: STRINGS.packNutritionTitle }));
+  const withServe = rows.some((r) => r.serve);
+  const withPage = rows.some((r) => r.page);
+  const head = ['Nutrient', `Pack ${pack.basis}`, ...(withServe ? ['Pack per serve'] : []), ...(withPage ? [`Page ${pack.basis}`, ''] : [])];
+  const table = el(doc, 'table', { cls: 'nut' });
+  table.appendChild(el(doc, 'tr', { children: head.map((h) => el(doc, 'th', { text: h })) }));
+  for (const r of rows) {
+    const cells = [r.name, r.pack, ...(withServe ? [r.serve] : []), ...(withPage ? [r.page, r.differs ? STRINGS.differsTag : ''] : [])];
+    table.appendChild(el(doc, 'tr', { attrs: r.differs ? { 'data-cc-differs': '1' } : {}, children: cells.map((c) => el(doc, 'td', { text: c })) }));
+  }
+  d.appendChild(table);
+  d.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.packNutritionNote} Read from gallery image ${pack.imageIndex}.` }));
+  if (ctx.actions && ctx.actions.openImage) d.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(pack.imageIndex)));
+  return d;
+}
 function groupByClaim(results) {
   const map = new Map();
   for (const r of results) {
@@ -1910,7 +2269,10 @@ function buildGroup(doc, group, ctx, facts, uidBase) {
   const g = el(doc, 'div', { cls: 'group' });
   g.appendChild(el(doc, 'h3', { cls: 'claimhead', text: `Claim: '${first.claimPhrase}'` }));
   const chips = el(doc, 'div');
-  for (const label of first.claimSources || []) chips.appendChild(el(doc, 'span', { cls: 'chip', text: label }));
+  [...new Set(first.claimSources || [])].forEach((label, i) => {
+    if (i) chips.appendChild(doc.createTextNode(' \u00b7 '));
+    chips.appendChild(el(doc, 'span', { cls: 'chip', text: label }));
+  });
   g.appendChild(chips);
   if (first.confidence === 'stated-in-description') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.descriptionCaution }));
   if (first.confidence === 'from-image') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.imageCaution }));
@@ -1956,6 +2318,14 @@ function buildWrap(doc, results, facts, ctx, host, shadow, open) {
       if (ctx.actions && ctx.actions.openImage) alert.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(ctx.compare.imageIndex)));
     }
     panel.appendChild(alert);
+  } else if (ctx.compare && ctx.compare.match) {
+    const note = el(doc, 'div', { cls: 'matchnote', attrs: { role: 'status' } });
+    note.appendChild(el(doc, 'p', { cls: 'msg', text: STRINGS.matchPack }));
+    if (ctx.compare.imageIndex) {
+      note.appendChild(el(doc, 'p', { cls: 'small', text: `Pack text read from gallery image ${ctx.compare.imageIndex}.` }));
+      if (ctx.actions && ctx.actions.openImage) note.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(ctx.compare.imageIndex)));
+    }
+    panel.appendChild(note);
   }
   let uid = 0;
   for (const group of groupByClaim(results)) {
@@ -1963,8 +2333,9 @@ function buildWrap(doc, results, facts, ctx, host, shadow, open) {
     uid += group.length;
   }
   panel.appendChild(buildIngredients(doc, facts, results, ctx));
-  const commit = String((ctx.info && ctx.info.rulesCommit) || '').slice(0, 7);
-  panel.appendChild(el(doc, 'p', { cls: 'foot', text: `${STRINGS.footer} Rules: off-claims ${commit}.` }));
+  const packTable = buildPackNutrition(doc, facts, ctx);
+  if (packTable) panel.appendChild(packTable);
+  panel.appendChild(el(doc, 'p', { cls: 'foot', text: footerText(ctx.info) }));
   wrap.appendChild(panel);
   wrap.appendChild(pill);
   return wrap;
@@ -2015,11 +2386,15 @@ const NAV_POLL_MS = 1000;
 const MAX_CACHE_ENTRIES = 200;
 const DAY_MS = 86400000;
 const CACHE_PREFIX = 'ocr:';
+const IMG_CACHE_PREFIX = 'ocr:img:';
+const MAX_CACHED_TEXT = 4000;
 const OCR_SOURCE_LABEL = 'Pack image (OCR)';
-const run = { info: null, asin: null, gen: 0, timers: [], job: null, facts: null, results: [], watching: false, navTimer: null, view: null };
-function freshView() { return { ocr: { phase: 'idle' }, compare: { phase: 'idle' } }; }
+const PASSES = ['p2', 'p1', 'p3'];
+const run = { info: null, asin: null, gen: 0, timers: [], job: null, facts: null, page: null, results: [], pageResults: [], watching: false, navTimer: null, view: null, reads: {}, want: null };
+function freshView() { return { job: { phase: 'idle' }, ocr: { phase: 'idle' }, compare: { phase: 'idle' } }; }
 const localArea = () => { const c = globalThis.chrome; return c && c.storage && c.storage.local ? c.storage.local : null; };
 const currentAsin = () => asinFromUrl(location.hostname, location.pathname, location.search);
+const imgId = (u) => (String(u).split('/').pop() || '').split('.')[0];
 function later(fn, ms) { run.timers.push(setTimeout(fn, ms)); }
 function stopJob() {
   if (run.job) { run.job.cancel(); run.job = null; }
@@ -2030,168 +2405,200 @@ function removeHosts() {
 function draw() {
   if (!run.facts) return;
   try {
-    renderBadge(document, run.results, run.facts, { info: run.info, pageUrl: location.href, ocr: run.view.ocr, compare: run.view.compare, actions: run.actions });
+    renderBadge(document, run.results, run.facts, { info: run.info, pageUrl: location.href, ocr: run.view.ocr, compare: run.view.compare, job: run.view.job, actions: run.actions });
   } catch (e) {
     console.debug('[ClaimCheck] render failed', e && e.name);
   }
 }
-async function autoReadOn() {
+async function setting(key, dflt) {
   const a = localArea();
-  if (!a) return true;
-  try { return ((await a.get('settings')).settings || {}).autoRead !== false; } catch (e) { return true; }
+  if (!a) return dflt;
+  try { const v = ((await a.get('settings')).settings || {})[key]; return dflt ? v !== false : v === true; } catch (e) { return dflt; }
 }
-async function autoCompareOn() {
+/** Per-image cache: the OCR reads of one gallery image, by image id, for cacheTtlDays. */
+async function readImageCache(urls) {
   const a = localArea();
-  if (!a) return false;
-  try { return ((await a.get('settings')).settings || {}).autoCompare === true; } catch (e) { return false; }
-}
-async function readCache(asin) {
-  const a = localArea();
-  if (!a || !asin) return null;
+  const reads = {};
+  if (!a) return reads;
   try {
-    const entry = (await a.get(CACHE_PREFIX + asin))[CACHE_PREFIX + asin];
-    if (!entry || typeof entry.ts !== 'number') return null;
-    const ttl = (entry.found ? OCR_CONFIG.cacheTtlDays : OCR_CONFIG.negativeCacheTtlDays) * DAY_MS;
-    return Date.now() - entry.ts <= ttl ? entry : null;
-  } catch (e) { return null; }
+    const keys = urls.map((u) => IMG_CACHE_PREFIX + imgId(u));
+    const got = await a.get(keys);
+    const ttl = OCR_CONFIG.cacheTtlDays * DAY_MS;
+    keys.forEach((k, i) => {
+      const e = got && got[k];
+      if (e && typeof e.ts === 'number' && Date.now() - e.ts <= ttl && e.reads && typeof e.reads === 'object') reads[i + 1] = e.reads;
+    });
+  } catch (e) { /* no cache */ }
+  return reads;
 }
-async function writeCache(asin, entry) {
+async function writeImageCache(url, reads) {
   const a = localArea();
-  if (!a || !asin) return;
+  if (!a || !url) return;
   try {
-    await a.set({ [CACHE_PREFIX + asin]: { ts: Date.now(), ...entry } });
+    await a.set({ [IMG_CACHE_PREFIX + imgId(url)]: { ts: Date.now(), reads } });
     const all = await a.get(null);
-    const keys = Object.keys(all || {}).filter((k) => k.startsWith(CACHE_PREFIX)).sort((x, y) => all[y].ts - all[x].ts);
+    const keys = Object.keys(all || {}).filter((k) => k.startsWith(CACHE_PREFIX)).sort((x, y) => (all[y].ts || 0) - (all[x].ts || 0));
     if (keys.length > MAX_CACHE_ENTRIES) await a.remove(keys.slice(MAX_CACHE_ENTRIES));
   } catch (e) { console.debug('[ClaimCheck] cache not written'); }
 }
-async function dropCache(asin) {
+async function dropImageCache(urls) {
   const a = localArea();
-  if (!a || !asin) return;
-  try { await a.remove(CACHE_PREFIX + asin); } catch (e) { /* nothing to drop */ }
+  if (!a) return;
+  try { await a.remove(urls.map((u) => IMG_CACHE_PREFIX + imgId(u))); } catch (e) { /* nothing to drop */ }
 }
-/** Shows ingredients read from the image: updates facts, re-runs the rules and redraws in place. */
-function presentIngredients(best, rawText, refined, running, imageIndex, confidence) {
+/** What the pack read has found so far, from every read of every image. */
+function analyse(reads, total, running) {
+  const out = { ing: null, nutrition: null, disclaimer: null, covered: false };
+  const indices = Object.keys(reads).map(Number).sort((a, b) => a - b);
+  for (const i of indices) {
+    const r = reads[i];
+    if (!out.ing) {
+      for (const p of PASSES) {
+        const best = r[p] && ocrIngredients(r[p].text);
+        if (!best) continue;
+        const refined = p === 'p2' || (!running && r[p].confidence >= OCR_CONFIG.pass2.onlyBelowConfidence);
+        out.ing = { index: i, best, raw: r[p].text, refined, confidence: r[p].confidence };
+        break;
+      }
+    }
+    for (const p of PASSES) {
+      if (!r[p]) continue;
+      const t = parsePackNutrition(r[p].lines || r[p].text, { minConf: OCR_CONFIG.nutritionMinConfidence, conf: r[p].lines ? 100 : r[p].confidence });
+      if (t && t.rows.length && (!out.nutrition || t.rows.length > out.nutrition.rows.length)) out.nutrition = { imageIndex: i, rows: t.rows, basis: t.basis };
+      if (!out.disclaimer && findDisclaimer(r[p].text)) out.disclaimer = { found: true, imageIndex: i };
+    }
+  }
+  out.covered = total > 0 && Array.from({ length: total }, (_, k) => k + 1).every((i) => reads[i]);
+  return out;
+}
+/** Applies the pack reads to the facts, re-runs the rules and redraws in place. */
+function present() {
   const f = run.facts;
-  f.ingredients = { text: best.text, source: 'ocr', truncated: best.truncated, snippet: best.snippet };
-  f.viaOcr = true;
-  f.ocrConfidence = confidence;
-  f.claimSources = f.claimSources.filter((s) => s.kind !== 'ocr');
-  const claimText = stripNonClaimText(cleanOcrText(rawText || ''));
-  if (claimText.trim()) f.claimSources.push({ label: OCR_SOURCE_LABEL, kind: 'ocr', text: claimText });
+  const job = run.view.job;
+  const running = job.phase === 'running';
+  const a = analyse(run.reads, f.imageUrls.length, running);
+  const ended = job.phase === 'done' || (job.phase === 'idle' && a.covered);
+  f.packNutrition = a.nutrition;
+  f.packDisclaimer = a.disclaimer || (a.covered && !running ? { found: false } : null);
+  if (!run.page.ingredients.source) {
+    f.claimSources = run.page.claimSources.filter((s) => s.kind !== 'ocr');
+    if (a.ing) {
+      f.ingredients = { text: a.ing.best.text, source: 'ocr', truncated: a.ing.best.truncated, snippet: a.ing.best.snippet };
+      f.viaOcr = true;
+      f.ocrConfidence = a.ing.confidence;
+      const claimText = stripNonClaimText(cleanOcrText(a.ing.raw || ''));
+      if (claimText.trim()) f.claimSources = [...f.claimSources, { label: OCR_SOURCE_LABEL, kind: 'ocr', text: claimText }];
+      run.view.ocr = { phase: running ? 'running' : 'done', refined: a.ing.refined, imageIndex: a.ing.index, index: job.index, total: job.total };
+    } else if (running) run.view.ocr = { phase: 'running', index: job.index, total: job.total };
+    else run.view.ocr = { phase: ended ? 'none' : job.phase === 'failed' ? 'failed' : job.phase };
+  } else if (a.ing) {
+    const diff = assessDifference(f.ingredients.text, a.ing.best.text);
+    // The alert needs a refined read, or a quick read that was confident enough.
+    const reliable = a.ing.refined || a.ing.confidence >= OCR_CONFIG.negativeClaimMinConfidence;
+    run.view.compare = { phase: running ? 'running' : 'done', diff, alert: diff.differs && reliable, match: !diff.differs && reliable && !running, snippet: a.ing.best.snippet, refined: a.ing.refined, imageIndex: a.ing.index };
+  } else if (running) run.view.compare = { phase: 'running' };
+  else run.view.compare = { phase: ended ? 'none' : job.phase === 'failed' ? 'failed' : 'idle' };
   run.results = evaluate(f);
-  run.view.ocr = { ...run.view.ocr, phase: running ? 'running' : 'done', refined, imageIndex };
   draw();
 }
-function presentCompare(best, refined, running, imageIndex, confidence) {
-  const diff = assessDifference(run.facts.ingredients.text, best.text);
-  // The alert needs a refined read, or a quick read that was confident enough.
-  const reliable = refined || confidence >= OCR_CONFIG.negativeClaimMinConfidence;
-  run.view.compare = { phase: running ? 'running' : 'done', diff, alert: diff.differs && reliable, snippet: best.snippet, refined, imageIndex };
-  draw();
+/** What the page itself leaves open, so the pack read should look for it. */
+function needs(results, page) {
+  return {
+    ingredients: !page.ingredients.source,
+    nutrition: results.some((r) => r.check === 'nutrition' && r.tier === 'cannot-check' && ['no-nutrition', 'nutrition-basis-unclear', 'needs-declared-value'].includes(r.reason)),
+    disclaimer: results.some((r) => r.detail && r.detail.kind === 'disclaimer')
+  };
 }
-/** mode: 'ingredients' (fill in missing page text) or 'compare' (leave rule results on the page text). */
-function runOcr(gen, mode) {
+function stillWanted(want) {
+  const a = analyse(run.reads, run.facts.imageUrls.length, false);
+  return { ingredients: want.ingredients && !a.ing, nutrition: want.nutrition && !a.nutrition, disclaimer: want.disclaimer && !a.disclaimer };
+}
+/** One OCR job for this tab: reads the images not in the cache, for everything still wanted. */
+function runOcr(gen, want) {
   stopJob();
   const f = run.facts;
-  const key = mode === 'compare' ? 'compare' : 'ocr';
-  run.view[key] = { phase: 'running', index: 0, total: f.imageUrls.length };
-  draw();
-  const texts = {};
-  let foundIndex = 0;
-  let quick = null;
+  const left = stillWanted(want);
+  const skip = Object.keys(run.reads).map(Number);
+  if (!(left.ingredients || left.nutrition || left.disclaimer) || skip.length >= f.imageUrls.length) {
+    run.view.job = { phase: 'done' };
+    present();
+    return;
+  }
+  run.view.job = { phase: 'running', index: 0, total: f.imageUrls.length };
+  present();
   const live = () => gen === run.gen;
-  const show = (best, raw, refined, running, conf) => (mode === 'compare' ? presentCompare(best, refined, running, foundIndex, conf) : presentIngredients(best, raw, refined, running, foundIndex, conf));
   run.job = startOcr(f.imageUrls, {
     onProgress: (p) => {
       if (!live()) return;
-      run.view[key] = { ...run.view[key], phase: 'running', pass: p.pass, index: p.index, total: p.total };
-      draw();
+      run.view.job = { phase: 'running', pass: p.pass, index: p.index, total: p.total };
+      present();
     },
     onText: (t) => {
-      if (!live()) return;
-      texts[t.index] = texts[t.index] || {};
-      texts[t.index]['p' + t.pass] = t.text;
-      texts[t.index]['c' + t.pass] = t.confidence;
+      if (!live() || !(t.index >= 1 && t.index <= f.imageUrls.length)) return;
+      const r = run.reads[t.index] = { ...(run.reads[t.index] || {}) };
+      r['p' + t.pass] = { text: t.text.slice(0, MAX_CACHED_TEXT), confidence: t.confidence, ...(t.lines ? { lines: t.lines } : {}) };
+      writeImageCache(f.imageUrls[t.index - 1], r);
+      present();
     },
-    onFound: (m) => {
-      if (!live()) return;
-      foundIndex = m.index;
-      quick = ocrIngredients((texts[m.index] || {}).p1 || '');
-      if (quick) show(quick, texts[m.index].p1, false, true, texts[m.index].c1);
-    },
-    onDone: async (d) => {
+    onFound: () => {},
+    onDone: () => {
       if (!live()) return;
       run.job = null;
-      const t = texts[foundIndex] || {};
-      const refined = d.found && t.p2 ? ocrIngredients(t.p2) : null;
-      const best = refined || quick;
-      if (!d.found || !best) {
-        run.view[key] = { phase: 'none' };
-        draw();
-        await writeCache(f.asin, { found: false });
-        return;
-      }
-      // A confident pass-1 read needs no second pass, so it counts as the settled read.
-      const settled = Boolean(refined) || t.c1 >= OCR_CONFIG.pass2.onlyBelowConfidence;
-      show(best, refined ? t.p2 : t.p1, settled, false, refined ? t.c2 : t.c1);
-      await writeCache(f.asin, { found: true, text: best.text, snippet: best.snippet, truncated: best.truncated, imageIndex: foundIndex, refined: settled, raw: (refined ? t.p2 : t.p1).slice(0, 4000), confidence: refined ? t.c2 : t.c1 });
+      run.view.job = { phase: 'done' };
+      present();
     },
     onError: () => {
       if (!live()) return;
       run.job = null;
-      const had = run.view[key] && (run.facts.ingredients.source === 'ocr' || key === 'compare' && run.view.compare.diff);
-      run.view[key] = had ? { ...run.view[key], phase: 'done' } : { phase: 'failed' };
-      draw();
+      run.view.job = { phase: 'failed' };
+      present();
     }
-  });
+  }, globalThis.chrome, { want: left, skip });
 }
-function applyCache(entry, mode) {
-  const key = mode === 'compare' ? 'compare' : 'ocr';
-  if (!entry.found) { run.view[key] = { phase: 'none' }; draw(); return; }
-  const best = { text: entry.text, snippet: entry.snippet, truncated: Boolean(entry.truncated) };
-  if (mode === 'compare') presentCompare(best, Boolean(entry.refined), false, entry.imageIndex, entry.confidence);
-  else presentIngredients(best, entry.raw, Boolean(entry.refined), false, entry.imageIndex, entry.confidence);
+function wantFor(ingredientsOnly = false) {
+  const n = needs(run.pageResults, run.page);
+  if (ingredientsOnly) return { ingredients: true, nutrition: false, disclaimer: false };
+  return { ingredients: true, nutrition: n.nutrition, disclaimer: n.disclaimer };
 }
-// A claim exists whenever this runs. Without page ingredients the pack read fills them in. With them, the compare runs only by click, or by itself when Auto-compare is on (off by default).
+// A claim exists whenever this runs. Auto-read (default on) reads the pack when the page leaves something open: no ingredients
+// text, a nutrient claim it cannot check, or the Reg 6(1)(b) statement. Auto-compare (default on) reads it to compare page and
+// pack ingredients. Auto-read governs validation reads (nutrition, ingredients fallback, disclaimer); Auto-compare governs the
+// page-vs-pack comparison only, so with Auto-read off the compare job wants ingredients only. One job serves all of these; images already read come from the cache.
 async function maybeAutoOcr(gen) {
   const f = run.facts;
   if (!f.imageUrls.length) return;
-  const mode = f.ingredients.source ? 'compare' : 'ingredients';
-  const cached = await readCache(f.asin);
+  const reads = await readImageCache(f.imageUrls);
+  const autoRead = await setting('autoRead', true);
+  const autoCompare = await setting('autoCompare', true);
   if (gen !== run.gen) return;
-  if (cached) { applyCache(cached, mode); return; }
-  const auto = await autoReadOn();
-  if (gen !== run.gen) return;
-  if (mode === 'compare' && !(await autoCompareOn())) return;
-  if (gen !== run.gen) return;
-  if (!auto) { if (mode === 'ingredients') { run.view.ocr = { phase: 'off' }; draw(); } return; }
-  runOcr(gen, mode);
+  run.reads = reads;
+  const n = needs(run.pageResults, run.page);
+  const primary = autoRead && (n.ingredients || n.nutrition || n.disclaimer);
+  const compareOnly = autoCompare && !n.ingredients;
+  if (primary || compareOnly) { runOcr(gen, wantFor(!autoRead)); return; }
+  if (Object.keys(reads).length) { run.view.job = { phase: 'idle' }; present(); }
+  if (n.ingredients && !autoRead && !(run.facts.ingredients.source === 'ocr')) { run.view.ocr = { phase: 'off' }; draw(); }
 }
 run.actions = {
   openImage(index) {
     const u = run.facts && run.facts.imageUrls[index - 1];
     if (isAllowedImageUrl(u)) window.open(u, '_blank', 'noopener,noreferrer');
   },
-  read() { runOcr(run.gen, 'ingredients'); },
+  read() { runOcr(run.gen, wantFor()); },
   async reread() {
     const gen = run.gen;
-    await dropCache(run.facts.asin);
-    if (gen === run.gen) runOcr(gen, run.view.compare.phase === 'idle' || !run.view.compare.diff ? 'ingredients' : 'compare');
+    stopJob();
+    await dropImageCache(run.facts.imageUrls);
+    if (gen !== run.gen) return;
+    run.reads = {};
+    runOcr(gen, wantFor());
   },
   cancel() {
     stopJob();
-    const had = run.facts && run.facts.ingredients.source === 'ocr';
-    run.view.ocr = had ? { ...run.view.ocr, phase: 'done' } : { phase: 'cancelled' };
-    run.view.compare = run.view.compare.diff ? { ...run.view.compare, phase: 'done' } : { phase: 'idle' };
-    draw();
+    run.view.job = { phase: 'cancelled' };
+    present();
   },
-  async compare() {
-    const gen = run.gen;
-    const cached = await readCache(run.facts.asin);
-    if (gen !== run.gen) return;
-    if (cached) applyCache(cached, 'compare'); else runOcr(gen, 'compare');
-  }
+  compare() { runOcr(run.gen, wantFor()); }
 };
 function runOnce(gen, attemptNo) {
   if (gen !== run.gen) return;
@@ -2206,7 +2613,10 @@ function runOnce(gen, attemptNo) {
   }
   if (results.length) {
     run.facts = facts;
+    run.page = { ingredients: { ...facts.ingredients }, claimSources: [...facts.claimSources] };
     run.results = results;
+    run.pageResults = results;
+    run.reads = {};
     run.view = freshView();
     draw();
     maybeAutoOcr(gen);
@@ -2224,6 +2634,7 @@ function begin(asin) {
   run.asin = asin;
   run.facts = null;
   run.results = [];
+  run.reads = {};
   run.view = freshView();
   if (!asin) { removeHosts(); return; }
   const gen = run.gen;

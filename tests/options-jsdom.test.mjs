@@ -38,11 +38,11 @@ test('Auto-read pack images: on by default, stored under settings when changed',
   await tick();
   assert.deepEqual(chrome.store.settings, { autoRead: false });
   const cmp = w.document.getElementById('autoCompare');
-  assert.equal(cmp.checked, false, 'Auto-compare is off by default');
-  cmp.checked = true;
+  assert.equal(cmp.checked, true, 'Auto-compare is on by default');
+  cmp.checked = false;
   cmp.dispatchEvent(new w.Event('change'));
   await tick();
-  assert.deepEqual(chrome.store.settings, { autoRead: false, autoCompare: true }, 'each box keeps the other key');
+  assert.deepEqual(chrome.store.settings, { autoRead: false, autoCompare: false }, 'each box keeps the other key');
   const again = open(chrome).w;
   await tick();
   assert.equal(again.document.getElementById('autoRead').checked, false);
@@ -72,7 +72,7 @@ test('lists records newest first using text only, and exports the documented JSO
   assert.equal(blobs.length, 1);
   const data = JSON.parse(await blobText(blobs[0]));
   assert.equal(data.schema, 'claimcheck-feedback/2');
-  assert.equal(data.extensionVersion, '0.2.0');
+  assert.equal(data.extensionVersion, '0.2.1');
   assert.deepEqual(Object.keys(data.records[0]).filter((k) => k === 'claimSources' || k === 'viaOcr'), ['claimSources', 'viaOcr']);
   assert.deepEqual(data.rulesSource, { source: 'off-claims', commit: data.rulesSource.commit });
   assert.match(data.rulesSource.commit, /^[0-9a-f]{40}$/);

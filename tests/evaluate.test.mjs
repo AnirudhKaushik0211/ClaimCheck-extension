@@ -208,11 +208,54 @@ test('no added salt: added salt, salty ingredients and salt substitutes are mism
   assert.deepEqual(evaluate(page('No Added Salt', { ing: '' })).map((r) => [r.tier, r.reason]), [['cannot-check', 'no-ingredients']]);
 });
 test('claims that need a lab are always Cannot check, never a mismatch', () => {
-  for (const [title, claim] of [['Gluten Free', 'gluten-free'], ['Lactose Free', 'lactose-free'], ['With Probiotics', 'probiotic'], ['Low GI', 'low-gi'], ['Omega 3', 'omega-3'], ['With DHA', 'dha'], ['Cholesterol Free', 'cholesterol']]) {
+  for (const [title, claim] of [['Gluten Free', 'gluten-free'], ['Lactose Free', 'lactose-free'], ['With Probiotics', 'probiotic'], ['Low GI', 'low-gi'], ['Omega 3', 'omega-3'], ['With DHA', 'dha']]) {
     const r = one(page(title, { ing: 'Oats, wheat gluten, lactose, honey', nutrition: ['Fat 0 g per 100 g'] }));
     assert.deepEqual([r.claim, r.tier, r.reason], [claim, 'cannot-check', 'needs-lab']);
     assert.match(r.detail.text, /^Cannot check from label text: /);
   }
+});
+test('cholesterol: no declared value is Cannot check (needs a declared value); a declared page value is compared with the limit', () => {
+  const none = one(page('Cholesterol Free', { ing: 'Oats', nutrition: ['Fat 0 g per 100 g'] }));
+  assert.deepEqual([none.claim, none.tier, none.reason, none.check], ['cholesterol', 'cannot-check', 'needs-declared-value', 'nutrition']);
+  assert.ok(!/OFF/.test(none.rule.text), 'rule text names no other data source');
+  assert.equal(one(page('Cholesterol Free', { ing: 'Oats', nutrition: ['Nutrition per 100 g: Cholesterol 0 mg'] })).tier, 'none');
+  const over = one(page('Cholesterol Free', { ing: 'Oats', nutrition: ['Nutrition per 100 g: Cholesterol 12 mg'] }));
+  assert.equal(over.tier, 'mismatch');
+  assert.match(over.detail.text, /cholesterol 12 mg .*needs at most 5 mg/);
+  assert.equal(one(page('Low Cholesterol', { ing: 'Oats', nutrition: ['Nutrition per 100 g: Cholesterol 12 mg'] })).tier, 'none', 'low: 20 mg per 100 g');
+});
+const packOf = (rows, imageIndex = 2) => ({ imageIndex, basis: 'per 100 g', rows });
+const prow = (key, name, value, unit, ruleValue = value, text = `${name} ${value} ${unit}`) => ({ key, name, per100: { value, unit }, rule: { key, value: ruleValue }, text, conf: 90 });
+test('pack nutrition: a nutrient claim that is Cannot check on the page uses the pack-image rows, marked as read from the pack', () => {
+  const facts = (pack) => { const d = dom(`<html><body><span id="productTitle">Example Cold Pressed Sunflower Oil</span><table id="productDetails_techSpec_section_1"><tr><th>Specialty</th><td>Trans Fat Free, Cholesterol Free</td></tr></table></body></html>`).window.document; const f = readPage(d, '/dp/B0SYNTH050'); f.packNutrition = pack; return f; };
+  const before = evaluate(facts(null));
+  assert.deepEqual(before.map((r) => [r.claim, r.tier, r.reason]), [['trans-fat-free', 'cannot-check', 'no-nutrition'], ['cholesterol', 'cannot-check', 'needs-declared-value']]);
+  const after = evaluate(facts(packOf([prow('trans-fat', 'Trans fat', 0, 'g'), prow('cholesterol', 'Cholesterol', 0, 'mg')])));
+  assert.deepEqual(after.map((r) => [r.claim, r.tier, Boolean(r.fromPack), r.viaOcr]), [['trans-fat-free', 'none', true, true], ['cholesterol', 'none', true, true]]);
+  assert.equal(after[0].detail.text, 'trans fat 0 g per 100 g');
+  assert.equal(after[0].fromPack.imageIndex, 2);
+  assert.equal(after[0].fromPack.rows[0].text, 'Trans fat 0 g');
+  // edible oil: trans fat limit is 1 g per 100 g (inclusive), so 1 g passes and 1.5 g is a possible mismatch
+  assert.equal(evaluate(facts(packOf([prow('trans-fat', 'Trans fat', 1, 'g')]))).find((r) => r.claim === 'trans-fat-free').tier, 'none');
+  const bad = evaluate(facts(packOf([prow('trans-fat', 'Trans fat', 1.5, 'g')]))).find((r) => r.claim === 'trans-fat-free');
+  assert.deepEqual([bad.tier, bad.viaOcr, Boolean(bad.fromPack)], ['mismatch', true, true]);
+  const chol = evaluate(facts(packOf([prow('cholesterol', 'Cholesterol', 9, 'mg')]))).find((r) => r.claim === 'cholesterol');
+  assert.equal(chol.tier, 'mismatch');
+});
+test('pack nutrition is not used when the page itself has a per-100 value', () => {
+  const r = one(page('Trans Fat Free', { ing: 'Oats', nutrition: ['Nutrition per 100 g: Trans fat 0.1 g'] }));
+  assert.equal(r.tier, 'none');
+  assert.equal(r.fromPack, undefined);
+});
+test('Reg 6(1)(b) on pack images: found on a pack image, or looked for on every image and not found (still a Note)', () => {
+  const base = () => { const d = dom(`<html><body><span id="productTitle">No Added Sugar Juice</span><div id="important-information"><h4>Ingredients:</h4><p>Water, apple pulp, milk solids</p></div></body></html>`).window.document; return readPage(d, '/dp/B0SYNTH051'); };
+  const f1 = base(); f1.packDisclaimer = { found: true, imageIndex: 3 };
+  const [n1] = evaluate(f1);
+  assert.deepEqual([n1.tier, n1.detail.kind, n1.detail.imageIndex], ['note', 'disclaimer-pack', 3]);
+  const f2 = base(); f2.packDisclaimer = { found: false };
+  const [n2] = evaluate(f2);
+  assert.deepEqual([n2.tier, n2.detail.kind], ['note', 'disclaimer-none']);
+  assert.ok(!/OFF/.test(n2.detail.text));
 });
 test('Reg 6(1)(b): naturally sugary ingredients without the disclaimer give a Note, with it nothing', () => {
   const none = evaluate(page('No Added Sugar', { ing: 'Water, apple pulp, milk solids' }));

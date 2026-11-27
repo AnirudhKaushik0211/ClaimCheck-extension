@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.2.0","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
+const BUILD_INFO = Object.freeze({"version":"0.2.1","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
 // ---- text ----
 // Text helpers. Pure functions; page text is untrusted and only ever handled as strings.
 
@@ -218,8 +218,8 @@ function initOptions(info) {
     URL.revokeObjectURL(url);
   }
 
-  // Auto-read defaults on, Auto-compare defaults off. Each box saves only its own key.
-  for (const [id, key, dflt] of [['autoRead', 'autoRead', true], ['autoCompare', 'autoCompare', false]]) {
+  // Auto-read and Auto-compare both default on. Each box saves only its own key.
+  for (const [id, key, dflt] of [['autoRead', 'autoRead', true], ['autoCompare', 'autoCompare', true]]) {
     const box = $(id);
     if (!box) continue;
     const a = area();

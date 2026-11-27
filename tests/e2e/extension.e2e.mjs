@@ -37,6 +37,27 @@ async function makePackPng(ctx, lines = ['INGREDIENTS: Oats, Jaggery, Palm Oil,'
     return Buffer.from(dataUrl.split(',')[1], 'base64');
   } finally { await page.close(); }
 }
+/** A bottle photo: a 1000 x 1000 image with a dark yellow bottle and a narrow white back label in the centre, small text on it. */
+async function makeBottlePng(ctx, lines, { font = 'bold 17px Arial', lineH = 26 } = {}) {
+  const page = await ctx.newPage();
+  try {
+    await page.goto('https://www.amazon.in/e2e-blank');
+    const dataUrl = await page.evaluate(({ ls, font, lineH }) => {
+      const c = document.createElement('canvas'); c.width = 1000; c.height = 1000;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 1000, 1000);
+      g.fillStyle = '#d9a400'; g.fillRect(330, 120, 340, 840); g.fillStyle = '#1f5f2a'; g.fillRect(440, 40, 120, 90);
+      const top = 300; const h = 60 + ls.length * lineH;
+      g.fillStyle = '#fff'; g.fillRect(350, top, 300, h);
+      g.fillStyle = '#000'; g.font = font;
+      ls.forEach((l, i) => g.fillText(l, 362, top + 36 + i * lineH));
+      return c.toDataURL('image/png');
+    }, { ls: lines, font, lineH });
+    return Buffer.from(dataUrl.split(',')[1], 'base64');
+  } finally { await page.close(); }
+}
+const BOTTLE_LINES = ['Ingredients: Cold Pressed Example Oil', 'Store in a dry place.', 'Nutritional Information', 'Per 100 g', 'Energy 900 kcal', 'Total Fat 100 g', 'Saturated Fat 12.1 g', 'Trans fat 0 g', 'Cholesterol 0 mg', 'Sodium 0.5 mg'];
+const oilPage = (asin, img) => `<!doctype html><html><body><span id="productTitle">Example Cold Pressed Sunflower Oil 1 L ${asin}</span>${gallery(img)}<table id="productDetails_techSpec_section_1"><tr><th>Specialty</th><td>Trans Fat Free, Cholesterol Free</td></tr></table><div id="important-information"><h4>Ingredients:</h4><p>Cold Pressed Example Oil</p><h4>Legal Disclaimer:</h4><p>x</p></div></body></html>`;
+const juicePage = (asin, img) => `<!doctype html><html><body><span id="productTitle">Example Juice No Added Sugar ${asin}</span>${gallery(img)}<div id="important-information"><h4>Ingredients:</h4><p>Water, apple pulp, milk solids.</p><h4>Legal Disclaimer:</h4><p>x</p></div></body></html>`;
 const shadowText = (page) => page.locator('[data-claimcheck="host"]').evaluate((h) => h.shadowRoot.textContent);
 const waitShadow = (page, re) => page.waitForFunction((src) => { const h = document.querySelector('[data-claimcheck="host"]'); return h && new RegExp(src).test(h.shadowRoot.textContent); }, re.source, { timeout: 30000 });
 let loadedAny = 0;
@@ -90,6 +111,8 @@ for (const channel of CHANNELS) {
         '/dp/B0SYNTH031': imagePage('B0SYNTH031', 'B0SYNTHimg2'),
         '/dp/B0SYNTH032': imagePage('B0SYNTH032', 'B0SYNTHimg3'),
         '/dp/B0SYNTH033': comparePage('B0SYNTH033', 'B0SYNTHimg4'),
+        '/dp/B0SYNTH034': oilPage('B0SYNTH034', 'B0SYNTHimg5'),
+        '/dp/B0SYNTH035': juicePage('B0SYNTH035', 'B0SYNTHimg6'),
         '/dp/B0SYNTH040': navPage('Nav Muesli No Added Sugar'),
         '/dp/B0SYNTH041': navPage('Nav Muesli No Added Sugar'),
         '/gp/buy/spc/handlers/display.html': withClaim(amazon('B0SYNTH001'), 'No Added Sugar'),
@@ -105,6 +128,8 @@ for (const channel of CHANNELS) {
       png = await makePackPng(b.ctx);
       imageBodies.B0SYNTHimg3 = await makePackPng(b.ctx, ['Nothing to read here']);
       imageBodies.B0SYNTHimg4 = await makePackPng(b.ctx, ['INGREDIENTS: Oats, Almonds, Walnuts,', 'Cashews, Honey, Salt.']);
+      imageBodies.B0SYNTHimg5 = await makeBottlePng(b.ctx, BOTTLE_LINES);
+      imageBodies.B0SYNTHimg6 = await makeBottlePng(b.ctx, ['Ingredients: Water, Apple Pulp,', 'Milk Solids.', 'Contains naturally occurring sugars.', 'Store in a cool place.'], { font: '15px Arial', lineH: 22 });
     });
     after(async () => { if (b) { writeFileSync(join(ROOT, '.tmp', `e2e-requests-${channel}.txt`), requests.join('\n')); await b.close(); } });
 
@@ -237,18 +262,61 @@ for (const channel of CHANNELS) {
       }
       await page.close(); await p3.close(); await opt.close();
     });
-    test('Compare with pack (on click): honey only on the pack shows the neutral Page and pack differ alert', async (t) => {
+    test('Auto-read off, Auto-compare on: the pack is still read for the ingredients comparison, wanting ingredients only', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      const opt = await b.ctx.newPage();
+      await opt.goto(`chrome-extension://${b.id}/options.html`);
+      await opt.locator('#autoRead').uncheck();
+      await opt.waitForTimeout(200);
+      const n0 = imageRequests.length;
+      const page = await open('/dp/B0SYNTH033');
+      await page.locator('button.pill').click();
+      await waitShadow(page, /Ingredients match pack|Page and pack ingredients differ/);
+      assert.equal(imageRequests.length - n0, 1, 'one image read for the comparison');
+      await opt.locator('#autoRead').check();
+      await opt.waitForTimeout(200);
+      await page.close(); await opt.close();
+    });
+    test('Auto-compare (on by default): honey only on the pack shows the neutral Page and pack differ alert without a click', async (t) => {
       if (skipIfNotLoaded(t)) return;
       const page = await open('/dp/B0SYNTH033');
       await page.locator('button.pill').click();
-      await page.getByText(/Ingredients text read from this page/).click();
-      await page.getByRole('button', { name: 'Compare with pack' }).click();
       await waitShadow(page, /Page and pack ingredients differ/);
       const text = await shadowText(page);
       assert.match(text, /Page and pack ingredients differ \(read by OCR \u2014 check the photo\)/);
       assert.match(text, /On the pack image, not in the page text: Honey/i);
       assert.ok(!/inaccurate/i.test(text));
       assert.equal(await page.locator('.block.mismatch').count(), 0, 'not a rules finding');
+      await page.close();
+    });
+    test('nutrition from a bottle-style pack image: Trans Fat Free and Cholesterol Free read from pack, table shown, compare without a click', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      const n0 = imageRequests.length;
+      const page = await open('/dp/B0SYNTH034');
+      await page.locator('button.pill').click();
+      await waitShadow(page, /Consistent with claim[\s\S]*Consistent with claim/);
+      await waitShadow(page, /Ingredients match pack|Page and pack ingredients differ/);
+      const text = await shadowText(page);
+      assert.match(text, /Consistent with claim \(read from pack \u2014 check the photo\): label says 'Trans Fat Free'; pack image shows trans fat 0 g per 100 g\./);
+      assert.match(text, /Consistent with claim \(read from pack \u2014 check the photo\): label says 'Cholesterol Free'; pack image shows cholesterol 0 mg per 100 g\./);
+      assert.match(text, /Read on the pack: "Trans fat 0 ?g/);
+      const rows = await page.locator('details.packnut tr').allInnerTexts();
+      const norm = rows.map((r) => r.replace(/\s+/g, ' ').trim());
+      for (const want of ['Energy 900 kcal', 'Total fat 100 g', 'Trans fat 0 g', 'Cholesterol 0 mg']) assert.ok(norm.includes(want), `${want} in ${JSON.stringify(norm)}`);
+      assert.match(text, /Ingredients match pack \(read by OCR \u2014 check the photo\)/, 'the same OCR read compares page and pack ingredients, with no click');
+      assert.equal(imageRequests.length - n0, 1, 'one image, one download');
+      assert.ok(!/off-claims|lab value|\bOFF\b/.test(text));
+      assert.match(text, /Rules: ClaimCheck rules [0-9a-f]{7}\./);
+      await page.close();
+    });
+    test('Reg 6(1)(b): "Contains naturally occurring sugars" in small text on the pack replaces the page-text note', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      const page = await open('/dp/B0SYNTH035');
+      await page.locator('button.pill').click();
+      await waitShadow(page, /Pack shows "Contains naturally occurring sugars"|not found on the page or the pack images read/);
+      const text = await shadowText(page);
+      assert.match(text, /Pack shows "Contains naturally occurring sugars" \(read by OCR; check the image\)\./);
+      assert.equal(await page.locator('.block.mismatch').count(), 0);
       await page.close();
     });
     test('cart, sign-in, search, buy and wishlist pages show nothing', async (t) => {
@@ -279,7 +347,7 @@ for (const channel of CHANNELS) {
       assert.match(download.suggestedFilename(), /^claimcheck-feedback-\d{4}-\d{2}-\d{2}\.json$/);
       const data = JSON.parse(readFileSync(await download.path(), 'utf8'));
       assert.equal(data.schema, 'claimcheck-feedback/2');
-      assert.equal(data.extensionVersion, '0.2.0');
+      assert.equal(data.extensionVersion, '0.2.1');
       assert.equal(data.rulesSource.source, 'off-claims');
       assert.match(data.rulesSource.commit, /^[0-9a-f]{40}$/);
       assert.equal(data.records.length, 1);

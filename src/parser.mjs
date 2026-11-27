@@ -2,7 +2,7 @@
 // Text only. Nothing outside the sections listed here is read. Questions, answers and reviews are never read.
 import { textOf, clip } from './text.mjs';
 import { asinFromUrl } from './urls.mjs';
-import { IMAGE_URL_RE } from './image-allow.mjs';
+import { IMAGE_URL_RE, largestImageUrl } from './image-allow.mjs';
 import { OCR_CONFIG } from './ocr-config.mjs';
 const SOURCES = [
   ['important-information', ['#important-information']],
@@ -114,8 +114,6 @@ export function asinFromPath(pathname) {
   return asinFromUrl('www.amazon.in', pathname || '', '');
 }
 const imageId = (u) => (u.split('/').pop() || '').split('.')[0];
-const SIZE_TOKEN_RE = /\._[A-Za-z0-9_,]+_\.(jpg|jpeg|png|webp)$/;
-const bigger = (u) => u.replace(SIZE_TOKEN_RE, '._SL1500_.$1');
 /** Product gallery image URLs on Amazon's image server, main image first. Never evaluates page script. */
 export function readImageUrls(doc) {
   const found = [];
@@ -125,7 +123,7 @@ export function readImageUrls(doc) {
     const raw = img.getAttribute('data-a-dynamic-image');
     if (raw && raw.length < 20000) {
       const best = Object.entries(JSON.parse(raw)).filter(([, d]) => Array.isArray(d)).sort((a, b) => b[1][0] * b[1][1] - a[1][0] * a[1][1])[0];
-      if (best) found.push(bigger(best[0]));
+      if (best) found.push(best[0]);
     }
     const hi = img.getAttribute('data-old-hires');
     if (hi) found.push(hi);
@@ -140,12 +138,14 @@ export function readImageUrls(doc) {
   safe('image-thumbs', () => {
     for (const img of doc.querySelectorAll('#altImages img')) {
       const src = img.getAttribute('src');
-      if (src) found.push(bigger(src));
+      if (src) found.push(src);
     }
   }, null);
   const seen = new Set();
   const out = [];
-  for (const u of found) {
+  for (const raw of found) {
+    // Every source (dynamic-image, old-hires, hiRes/large, thumbnails) is read at its largest variant.
+    const u = largestImageUrl(raw);
     if (!IMAGE_URL_RE.test(u)) continue;
     const id = imageId(u);
     if (seen.has(id)) continue;

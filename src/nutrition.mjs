@@ -33,6 +33,7 @@ const NUTRIENT_NAMES = {
 };
 const NUTRIENT_RES = Object.fromEntries(Object.entries(NUTRIENT_NAMES).map(([k, n]) => [k, new RegExp(`\\b${n}${AMOUNT}`, 'gi')]));
 const ENERGY_RE = /\b(?:energy|calories?)\s*(?:\(\s*(kcal|cal|kj)\s*\))?\s*[:\-]?\s*(\d{1,5}(?:\.\d{1,2})?)\s*(kcal|cal|kj)?\b/gi;
+const CHOLESTEROL_RE = /\bcholesterol\s*[:\-]?\s*(\d{1,4}(?:\.\d{1,3})?)\s*(mg|g)\b/gi;
 function basisOf(text, m) {
   const win = text.slice(Math.max(0, m.index - 250), m.index + m[0].length + 250);
   return PER_100_RE.test(win) ? 'per-100' : PER_SERVING_RE.test(win) ? 'per-serving' : 'unknown';
@@ -76,7 +77,11 @@ export function parseNutrition(texts) {
   const kcal = scan(texts, ENERGY_RE, (m) => (['kcal', 'cal'].includes(energyUnit(m)) ? Number(m[2]) : NaN), 5000);
   if (kcal) found['energy-kcal'] = kcal;
   const kj = scan(texts, ENERGY_RE, (m) => (energyUnit(m) === 'kj' ? Number(m[2]) : NaN), 30000);
-  if (kj) found['energy-kj'] = kj;  const nutriments = {};
+  if (kj) found['energy-kj'] = kj;
+  // Cholesterol is kept in mg, the unit of its Schedule I limits.
+  const chol = scan(texts, CHOLESTEROL_RE, (m) => Number(m[1]) * (m[2].toLowerCase() === 'g' ? 1000 : 1), 3000);
+  if (chol) found.cholesterol = chol;
+  const nutriments = {};
   for (const [key, { value, basis }] of Object.entries(found)) {
     if (basis === 'per-100') nutriments[`${key}_100g`] = value;
     else if (basis === 'per-serving') nutriments[`${key}_serving`] = value;

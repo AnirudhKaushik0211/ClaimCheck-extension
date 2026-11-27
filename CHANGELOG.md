@@ -1,4 +1,18 @@
 # Changelog
+## 0.2.1
+### Added
+- Nutrition from pack images. When a Schedule I nutrient claim (energy, fat, saturated fat, trans fat, sugars, sodium or salt, protein, fibre, cholesterol) has no per 100 g or per 100 ml value on the page, the pack read looks for a "Nutrition(al) Information / Facts" table. Rows are read conservatively against the per 100 g / per 100 ml column only (units g, mg, mcg, kcal, kJ; decimals; "Nil" and "0"); a row is used only when its OCR line has confidence 70 or more and the value is plausible. The values go through the same shared rules as page values, marked "Pack image (OCR)". New result: "Consistent with claim (read from pack - check the photo)", with the recognised row text and a link to the image. A failing value is "Possible mismatch (from image)".
+- "Nutrition from pack (read by OCR - check the photo)" table with the rows read clearly, the per-serve column when its numbers carry a unit, and the page value side by side with "differs" when they disagree.
+- Cholesterol claims are compared with a declared value (page or pack): at most 5 mg per 100 g for "free", 20 mg per 100 g (10 mg per 100 ml) for "low". Only the cholesterol value is compared.
+- Reg 6(1)(b): for a "no added sugar" claim with naturally sugary ingredients, all OCR text from the gallery is searched for "contains naturally occurring sugars" (fuzzy, up to 2 errors per word). The note then says the pack shows it, or that it was not found on the page or the pack images read. Always a note.
+- One OCR job per tab collects the ingredients list, the nutrition table and the Reg 6(1)(b) statement together and stops when all wanted items are found or the caps (6 images, about 20 s) are hit. Every OCR result is also used to compare page and pack ingredients, with an "Ingredients match pack" note or the "Page and pack ingredients differ" alert.
+- Small text: an image whose median word height is under 14 px, or whose confidence is below 60, is read once more, cropped to Tesseract's largest text block and enlarged 2 to 3 times.
+### Changed
+- Ingredients hit rule: an "Ingredient(s):" heading (OCR variants accepted) followed by one or more items. Single-ingredient lists count. The list ends at a sentence end, a line break that does not continue the list, or the next label heading (Store, Storage, Mfd, Mkt, Manufactured, Marketed, Net, Nutrition, Allergen, Best before, Use by, Customer care, FSSAI, Lic). A heading with no colon is still not a hit.
+- Gallery image URLs are rewritten to the largest useful variant (`._SL1500_.`; `._AC_SL1500_.` is kept) from every source on the page.
+- "Auto-compare with pack" is now on by default. It runs only on product pages with a claim, once per product.
+- OCR cache is per image id (30 days) instead of per product; a revisit downloads nothing.
+- Panel wording: the cholesterol message no longer mentions another data source ("Cannot check: cholesterol needs a declared value ...; none on this page"); rule terms written for the audit data source are adapted to the page; claim sources are joined with " · "; the footer reads "Rules: ClaimCheck rules <first 7 characters of the rules sha256>".
 ## 0.2.0
 ### Added
 - Claims are read from the whole product page: title, bullets, product-details rows (Specialty, Diet type, Allergen information, Special feature), description, A+ text and the important-information section (except Ingredients, Directions, Legal disclaimer, Safety information, Indications, Nutrition).

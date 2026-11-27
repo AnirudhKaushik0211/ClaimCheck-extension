@@ -72,7 +72,7 @@
             { "claim": "trans-fat-free", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] },
             { "claim": "high-fibre", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] },
             { "claim": "low-gi", "tier": "cannot-check", "reason": "needs-lab", "terms": [] },
-            { "claim": "cholesterol", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }
+            { "claim": "cholesterol", "tier": "cannot-check", "reason": "needs-declared-value", "terms": [] }
           ] }
       ]
     }

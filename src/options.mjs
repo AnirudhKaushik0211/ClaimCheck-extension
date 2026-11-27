@@ -93,8 +93,8 @@ export function initOptions(info) {
     URL.revokeObjectURL(url);
   }
 
-  // Auto-read defaults on, Auto-compare defaults off. Each box saves only its own key.
-  for (const [id, key, dflt] of [['autoRead', 'autoRead', true], ['autoCompare', 'autoCompare', false]]) {
+  // Auto-read and Auto-compare both default on. Each box saves only its own key.
+  for (const [id, key, dflt] of [['autoRead', 'autoRead', true], ['autoCompare', 'autoCompare', true]]) {
     const box = $(id);
     if (!box) continue;
     const a = area();

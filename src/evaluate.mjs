@@ -1,5 +1,5 @@
 // Turns page facts into results. This is the only place that maps rule tiers to user tiers.
-import { RULES, NUTRIENT_CLAIMS, CANNOT_CHECK_CLAIMS, checkProduct } from './vendor/rules.mjs';
+import { RULES, NUTRIENT_CLAIMS, CANNOT_CHECK_CLAIMS, checkProduct, checkNutrientClaim } from './vendor/rules.mjs';
 import { detectPageClaims, detectClaimsFromSources, CLAIM_IDS } from './claims.mjs';
 import { parseNutrition, parseQuantity } from './nutrition.mjs';
 import { findRanges } from './highlight.mjs';
@@ -7,10 +7,22 @@ import { OCR_CONFIG } from './ocr-config.mjs';
 
 const TIER_ORDER = { mismatch: 0, note: 1, info: 2, 'cannot-check': 3, none: 4 };
 const CLAIM_ORDER = CLAIM_IDS;
-// Claims judged from the ingredients text. The others are judged from nutrition values on the page, or cannot be checked from text.
+// Claims judged from the ingredients text. The others are judged from nutrition values on the page (or read from the pack
+// image), or cannot be checked from text.
 const INGREDIENT_CLAIMS = new Set(['no-added-sugar', 'no-preservatives', 'no-added-salt']);
-const NUTRITION_CLAIMS = new Set([...Object.keys(NUTRIENT_CLAIMS), 'high-protein', 'protein-source']);
+const NUTRITION_CLAIMS = new Set([...Object.keys(NUTRIENT_CLAIMS), 'high-protein', 'protein-source', 'cholesterol']);
 const FLAG_TIERS = new Set(['added-sugar', 'preservative', 'added-salt', 'salty-ingredient', 'salt-substitute', 'below-threshold', 'above-threshold']);
+// Schedule I item 3. The shared rules hold cholesterol as a lab-only claim; on Amazon a declared value (page or pack) can be
+// compared with the limit through the shared nutrient check. Only the cholesterol value is checked.
+const CHOLESTEROL_SPECS = {
+  low: { item: 3, title: 'Low cholesterol', noun: 'cholesterol', unit: 'mg', nutrient: 'cholesterol', cmp: 'max', limits: { per100g: 20, per100ml: 10 } },
+  free: { item: 3, title: 'Cholesterol free', noun: 'cholesterol', unit: 'mg', nutrient: 'cholesterol', cmp: 'max', limits: { per100g: 5, per100ml: 5 } }
+};
+const cholesterolSpec = (phrase) => (/\blow\b/i.test(phrase || '') ? CHOLESTEROL_SPECS.low : CHOLESTEROL_SPECS.free);
+export const CHOLESTEROL_RULE = Object.freeze({
+  ...RULES.cholesterol,
+  text: 'A "cholesterol free" claim needs not more than 5 mg cholesterol per 100 g (solids) or 100 ml (liquids); a "low cholesterol" claim needs not more than 20 mg per 100 g (solids) or 10 mg per 100 ml (liquids). ClaimCheck compares the declared cholesterol value only, from the page or the pack image; no declared value means "Cannot check".'
+});
 function userTier(ruleTier) {
   if (FLAG_TIERS.has(ruleTier)) return 'mismatch';
   if (ruleTier === 'info') return 'info';
@@ -20,6 +32,13 @@ function termKind(claim, finding) {
   if (finding.tier === 'info') return 'sweetener';
   if (claim === 'no-preservatives' && finding.tier === 'debatable') return 'acidity-regulator';
   return finding.tier;
+}
+/** The shared rules were written for another data source; their wording is adapted to an Amazon page (or a pack image read). */
+export function pageWording(term, fromPack = false) {
+  return String(term || '')
+    .replace(/ on OFF\b/g, fromPack ? ' on the pack image read' : ' on this page')
+    .replace(/\bthe OFF ingredient list\b/g, 'the ingredient list')
+    .replace(/\bin OFF text\b/g, 'in the page text');
 }
 /** Display text for a rule term, taken from the original-case ingredients when it can be found. */
 function displayTerm(ingredientText, term) {
@@ -37,6 +56,13 @@ function infoTerm(ingredientText, finding) {
   const word = m ? m[1].split(' ')[0] : '';
   const shown = word ? displayTerm(ingredientText, word) : '';
   return { text: finding.term, kind: 'sweetener', ...(shown && shown.toLowerCase() === word.toLowerCase() ? { mark: shown } : {}) };
+}
+/** The Reg 6(1)(b) note: page text only, found on a pack image, or looked for on every pack image and not found. */
+function disclaimerDetail(term, facts) {
+  const d = facts.packDisclaimer;
+  if (d && d.found) return { text: term, kind: 'disclaimer-pack', imageIndex: d.imageIndex };
+  if (d && d.found === false) return { text: term, kind: 'disclaimer-none' };
+  return { text: term, kind: 'disclaimer' };
 }
 function evaluateTextClaim(c, facts, base) {
   const text = facts.ingredients.text;
@@ -58,33 +84,49 @@ function evaluateTextClaim(c, facts, base) {
   }
   const out = [];
   if (groups.mismatch.length) out.push({ ...base, tier: 'mismatch', terms: groups.mismatch });
-  if (groups.note.length || disclaimer) out.push({ ...base, tier: 'note', terms: groups.note, ...(disclaimer ? { detail: { text: disclaimer, kind: 'disclaimer' } } : {}) });
+  if (groups.note.length || disclaimer) out.push({ ...base, tier: 'note', terms: groups.note, ...(disclaimer ? { detail: disclaimerDetail(pageWording(disclaimer), facts) } : {}) });
   if (groups.info.length) out.push({ ...base, tier: 'info', terms: groups.info });
-  if (!out.length && cannot) out.push(cannotCheck(base, 'rule-note', { text: cannot }));
+  if (!out.length && cannot) out.push(cannotCheck(base, 'rule-note', { text: pageWording(cannot) }));
   if (!out.length) out.push({ ...base, tier: 'none', terms: [] });
   return out;
 }
 // Value keys the shared rules read for each nutrient claim (a fallback key is listed second).
 function nutrientKeys(claim) {
   if (claim === 'high-protein' || claim === 'protein-source') return ['proteins'];
+  if (claim === 'cholesterol') return ['cholesterol'];
   const n = NUTRIENT_CLAIMS[claim].nutrient;
   if (n === 'energy-kcal') return ['energy-kcal', 'energy-kj'];
   if (n === 'sodium') return ['sodium', 'salt'];
   return [n];
 }
+/** Per-100 values read from the pack image for these keys: { nutriments, rows } or null. */
+function packValues(pack, keys) {
+  if (!pack || !Array.isArray(pack.rows)) return null;
+  const rows = keys.map((k) => pack.rows.find((r) => r.rule && r.rule.key === k)).filter(Boolean);
+  if (!rows.length) return null;
+  return { nutriments: Object.fromEntries(rows.map((r) => [`${r.rule.key}_100g`, r.rule.value])), rows };
+}
+const fmtNum = (x) => String(Math.round(x * 1000) / 1000);
 function evaluateNutrition(c, facts, base) {
   const { found, nutriments } = parseNutrition(facts.nutritionTexts);
   const qty = parseQuantity(facts.meta && facts.meta.netQuantity);
   const keys = nutrientKeys(c.claim);
   const have = keys.filter((k) => found[k]);
   const comparable = keys.filter((k) => found[k] && found[k].basis === 'per-100');
-  const nutr = { ...nutriments };
+  let nutr = { ...nutriments };
+  // Without a per-100 value on the page, a clearly read pack-image row is used instead, marked as read from the pack.
+  const pack = comparable.length ? null : packValues(facts.packNutrition, keys);
+  if (pack) nutr = pack.nutriments;
+  const usable = comparable.length > 0 || Boolean(pack);
+  const at = pack ? { ...base, viaOcr: true, fromPack: { imageIndex: facts.packNutrition.imageIndex, basis: facts.packNutrition.basis, rows: pack.rows.map((r) => ({ name: r.name, value: r.per100.value, unit: r.per100.unit, text: r.text })) } } : base;
   // Schedule I Note 2: 1 kcal = 4.2 kJ. For energy claims the shared rule converts and says so.
   if (c.claim !== 'low-energy' && c.claim !== 'energy-free' && nutr['energy-kcal_100g'] == null && nutr['energy-kj_100g'] != null) nutr['energy-kcal_100g'] = nutr['energy-kj_100g'] / 4.2;
-  const product = { code: facts.asin || '', claims: [c.claim], nutriments: nutr, ingredients_text: facts.ingredients.text || '', ...(qty ? { quantity: qty.normalized } : {}) };
-  // Without a per-100 value there is nothing comparable: the shared rule would only say "no value", so ask only for its sweetener notes.
-  if (!comparable.length) product.nutriments = {};
-  const findings = checkProduct(product);
+  const product = { code: facts.asin || '', claims: [c.claim], nutriments: nutr, ingredients_text: facts.ingredients.text || '', product_name: facts.titleText || '', ...(qty ? { quantity: qty.normalized } : {}) };
+  // Without a usable per-100 value there is nothing comparable: the shared rule would only say "no value", so ask only for its sweetener notes.
+  if (!usable) product.nutriments = {};
+  const findings = c.claim === 'cholesterol'
+    ? (usable ? checkNutrientClaim(cholesterolSpec(c.phrase), product).map((f) => ({ ...f, claim: c.claim })) : [])
+    : checkProduct(product);
   const out = [];
   const infos = [];
   const seen = new Set();
@@ -93,19 +135,19 @@ function evaluateNutrition(c, facts, base) {
       if (!seen.has(f.term)) { seen.add(f.term); infos.push(infoTerm(facts.ingredients.text || '', f)); }
       continue;
     }
-    if (!comparable.length) continue;
+    if (!usable) continue;
     const tier = f.tier === 'cannot-check' ? 'cannot-check' : userTier(f.tier);
-    if (tier === 'cannot-check') out.push(cannotCheck(base, 'rule-note', { text: f.term }));
-    else out.push({ ...base, tier, terms: [], detail: { text: f.term } });
+    if (tier === 'cannot-check') out.push(cannotCheck(at, 'rule-note', { text: pageWording(f.term, Boolean(pack)) }));
+    else out.push({ ...at, tier, terms: [], detail: { text: pageWording(f.term, Boolean(pack)) } });
   }
-  if (!comparable.length) out.push(cannotCheck(base, have.length ? 'nutrition-basis-unclear' : 'no-nutrition'));
-  else if (!out.length) out.push({ ...base, tier: 'none', terms: [] });
+  if (!usable) out.push(cannotCheck(base, c.claim === 'cholesterol' && !have.length ? 'needs-declared-value' : have.length ? 'nutrition-basis-unclear' : 'no-nutrition'));
+  else if (!out.length) out.push({ ...at, tier: 'none', terms: [], ...(pack ? { detail: { text: pack.rows.map((r) => `${r.name.toLowerCase()} ${fmtNum(r.per100.value)} ${r.per100.unit} ${facts.packNutrition.basis}`).join('; ') } } : {}) });
   if (infos.length) out.push({ ...base, tier: 'info', terms: infos });
   return out;
 }
 function evaluateLab(c, base) {
   const [f] = checkProduct({ code: '', claims: [c.claim] });
-  return [cannotCheck(base, 'needs-lab', { text: f.term })];
+  return [cannotCheck(base, 'needs-lab', { text: pageWording(f.term) })];
 }
 /** Returns Result[]. An empty array means: show nothing. */
 export function evaluate(facts) {
@@ -115,7 +157,8 @@ export function evaluate(facts) {
   for (const c of claims) {
     const check = INGREDIENT_CLAIMS.has(c.claim) ? 'ingredients' : NUTRITION_CLAIMS.has(c.claim) ? 'nutrition' : 'lab';
     const viaOcr = c.confidence === 'from-image' || (check === 'ingredients' && facts.ingredients.source === 'ocr');
-    const base = { claim: c.claim, claimPhrase: c.phrase, claimSources: c.sources, confidence: c.confidence, viaOcr, rule: RULES[c.claim], check };
+    const rule = c.claim === 'cholesterol' ? CHOLESTEROL_RULE : RULES[c.claim];
+    const base = { claim: c.claim, claimPhrase: c.phrase, claimSources: c.sources, confidence: c.confidence, viaOcr, rule, check };
     try {
       let r;
       if (INGREDIENT_CLAIMS.has(c.claim)) r = evaluateTextClaim(c, facts, base);
@@ -128,11 +171,12 @@ export function evaluate(facts) {
       results.push(cannotCheck(base, 'read-error'));
     }
   }
-  // Never report "no conflict" from OCR text that was read with low confidence.
+  // Never report "no conflict" from OCR ingredients text that was read with low confidence. Pack nutrition rows have their own
+  // confidence floor (each row's line), so they are not affected.
   const minConf = OCR_CONFIG.negativeClaimMinConfidence;
   for (let i = 0; i < results.length; i++) {
     const r = results[i];
-    if (r.viaOcr && r.tier === 'none' && !(facts.ocrConfidence >= minConf)) results[i] = cannotCheck(r, 'ocr-low-confidence');
+    if (r.viaOcr && !r.fromPack && r.tier === 'none' && !(facts.ocrConfidence >= minConf)) results[i] = cannotCheck(r, 'ocr-low-confidence');
   }
   const claimRank = (r) => CLAIM_ORDER.indexOf(r.claim);
   return results.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || claimRank(a) - claimRank(b));

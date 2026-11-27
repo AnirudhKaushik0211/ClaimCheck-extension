@@ -3,6 +3,7 @@
 import { highlightParts } from './highlight.mjs';
 import { makeRecord, REASONS } from './feedback-schema.mjs';
 import { saveFeedback } from './feedback.mjs';
+import { parseNutrition } from './nutrition.mjs';
 
 export const STRINGS = {
   title: 'ClaimCheck',
@@ -35,7 +36,17 @@ export const STRINGS = {
   readImages: 'Read pack images',
   reread: 'Re-read',
   compare: 'Compare with pack',
-  comparing: 'Reading the pack image to compare',
+  comparing: 'Checking pack',
+  matchPack: 'Ingredients match pack (read by OCR \u2014 check the photo)',
+  consistentPack: 'Consistent with claim (read from pack \u2014 check the photo)',
+  packRead: 'Read on the pack:',
+  packNutritionTitle: 'Nutrition from pack (read by OCR \u2014 check the photo)',
+  packNutritionNote: 'Only rows read clearly are shown. Unclear rows are left out.',
+  packNutritionNone: 'No nutrition table was read clearly from the pack images.',
+  differsTag: 'differs',
+  disclaimerPack: 'Pack shows "Contains naturally occurring sugars" (read by OCR; check the image).',
+  disclaimerNone: 'The statement "CONTAINS NATURALLY OCCURRING SUGARS" that Reg 6(1)(b) asks for when sugars are naturally present was not found on the page or the pack images read (OCR may miss small text).',
+  rulesLabel: 'ClaimCheck rules',
   differs: 'Differs from pack text read by OCR. OCR may contain errors; check the photo.',
   sameAsPack: 'No differences found against the pack text read by OCR. OCR may contain errors; check the photo.',
   onPack: 'On the pack image, not in the page text:',
@@ -48,6 +59,7 @@ const REASON_TEXT = {
   'no-ingredients': 'Cannot check: no ingredients text on this page. The label may be in images. Check the pack photo.',
   'no-nutrition': 'Cannot check: nutrition not on page',
   'nutrition-basis-unclear': 'Cannot check: the value is on the page but not stated per 100 g or per 100 ml',
+  'needs-declared-value': 'Cannot check: cholesterol needs a declared value (at most 5 mg per 100 g for "free", 20 mg for "low"); none on this page',
   'read-error': 'Cannot check: ClaimCheck could not read this page',
   'ocr-low-confidence': 'Could not verify: the pack image text was read with low confidence. Check the pack photo.'
 };
@@ -58,6 +70,7 @@ const KIND_TEXT = {
   'acidity-regulator': 'acidity regulator in most products'
 };
 const SOURCE_TEXT = { 'important-information': 'Important information', 'product-description': 'Product description', 'aplus-text': 'A+ text', 'product-details': 'Product details', ocr: 'Pack image (OCR)' };
+const DISCLAIMER_TEXT = { disclaimer: STRINGS.disclaimer, 'disclaimer-pack': STRINGS.disclaimerPack, 'disclaimer-none': STRINGS.disclaimerNone };
 const SYMBOL = { mismatch: '!', note: 'i', info: 'i', 'cannot-check': '?', none: '\u2713' };
 const MAX_TERMS_SHOWN = 6;
 const ATTR_OK = /^(class|role|type|aria-[a-z-]+|data-cc-[a-z-]+|tabindex|open|for|id|name|value|maxlength|rows|checked)$/;
@@ -99,6 +112,10 @@ summary { cursor: pointer; }
 .pill[data-cc-differ="1"] { border-style: dashed; border-color: #6a3fa0; }
 .chip { display: inline-block; border: 1px solid #5f6368; border-radius: 999px; padding: 0 8px; margin: 0 4px 2px 0; font-size: 11px; background: #f1f3f4; }
 pre.snip { white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace; background: #f6f6f6; padding: 4px; margin: 4px 0; }
+.matchnote { border: 1px solid #1e6b35; background: #eaf6ee; border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+table.nut { border-collapse: collapse; font-size: 12px; margin: 4px 0; }
+table.nut th, table.nut td { border: 1px solid #c4c7c5; padding: 1px 6px; text-align: left; }
+table.nut tr[data-cc-differs="1"] td { background: #fde7d9; }
 .foot { border-top: 1px solid #c4c7c5; padding-top: 6px; margin-top: 6px; font-size: 12px; color: #404040; }
 `;
 
@@ -139,8 +156,10 @@ function termParts(terms, withKind) {
 export function resultSentence(r) {
   const q = `label says '${r.claimPhrase}'`;
   const mm = r.viaOcr ? 'Possible mismatch (from image)' : 'Possible mismatch';
-  const disclaimer = r.detail && r.detail.kind === 'disclaimer' ? ' ' + STRINGS.disclaimer : '';
-  if (r.tier === 'mismatch' && r.detail) return [`${mm}: ${q}, page shows ${r.detail.text}. ${STRINGS.checkPhoto}`];
+  const kind = r.detail && r.detail.kind;
+  const disclaimer = DISCLAIMER_TEXT[kind] ? ' ' + DISCLAIMER_TEXT[kind] : '';
+  if (r.tier === 'mismatch' && r.detail) return [`${mm}: ${q}, ${r.fromPack ? 'pack image shows' : 'page shows'} ${r.detail.text}. ${STRINGS.checkPhoto}`];
+  if (r.tier === 'none' && r.fromPack) return [`${STRINGS.consistentPack}: ${q}; pack image shows ${r.detail ? r.detail.text : 'a value within the limit'}.`];
   if (r.tier === 'mismatch') return [`${mm}: ${q}, ingredients list `, ...termParts(r.terms, false), `. ${STRINGS.checkPhoto}`];
   if (r.tier === 'note' && r.terms.length) return [`Note: ${q}; ingredients also list `, ...termParts(r.terms, true), `.${disclaimer} ${STRINGS.checkPhoto}`];
   if (r.tier === 'note') return [`Note: ${q}.${disclaimer || ' ' + r.detail.text + '.'} ${STRINGS.checkPhoto}`];
@@ -158,6 +177,7 @@ function pillText(results) {
   if (n('note')) return `ClaimCheck: note (${n('note')})`;
   if (n('info')) return `ClaimCheck: info (${n('info')})`;
   if (n('cannot-check')) return 'ClaimCheck: cannot check';
+  if (results.some((r) => r.fromPack)) return 'ClaimCheck: no conflict found (pack read by OCR)';
   return 'ClaimCheck: no conflict found in text';
 }
 function buildForm(doc, ctx, state, onDone, uid) {
@@ -207,6 +227,19 @@ function buildBlock(doc, r, ctx, facts, uid, withRule) {
   const body = el(doc, 'div');
   body.appendChild(sentence(doc, resultSentence(r)));
   if (r.tier === 'cannot-check') body.appendChild(el(doc, 'p', { cls: 'small', text: `Claim: '${r.claimPhrase}'` }));
+  const act = ctx.actions || {};
+  if (r.fromPack) {
+    for (const x of r.fromPack.rows || []) body.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.packRead} "${x.text}" (gallery image ${r.fromPack.imageIndex})` }));
+    if (act.openImage) body.appendChild(button(doc, STRINGS.openImage, () => act.openImage(r.fromPack.imageIndex)));
+  }
+  if (r.detail && r.detail.kind === 'disclaimer-pack' && r.detail.imageIndex) {
+    body.appendChild(el(doc, 'p', { cls: 'small', text: `Read from gallery image ${r.detail.imageIndex}.` }));
+    if (act.openImage) body.appendChild(button(doc, STRINGS.openImage, () => act.openImage(r.detail.imageIndex)));
+  }
+  if (r.tier === 'cannot-check' && r.check === 'nutrition' && ctx.job) {
+    if (ctx.job.phase === 'running') body.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.reading}\u2026`, attrs: { role: 'status' } }));
+    else if (ctx.job.phase === 'done' && !(facts.packNutrition && facts.packNutrition.rows && facts.packNutrition.rows.length)) body.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.packNutritionNone }));
+  }
   row.appendChild(body);
   block.appendChild(row);
   if (r.tier === 'mismatch' || r.tier === 'note') {
@@ -312,6 +345,59 @@ function buildIngredients(doc, facts, results, ctx) {
   if (bits.length) d.appendChild(el(doc, 'p', { cls: 'small', text: bits.join(', ') }));
   return d;
 }
+/** Footer: the public name of the rules and the first 7 characters of the rules file's sha256. */
+export function footerText(info) {
+  const sha = String((info && info.rulesSha256) || '').slice(0, 7);
+  return `${STRINGS.footer} Rules: ${STRINGS.rulesLabel} ${sha}.`;
+}
+const fmtValue = (x) => String(Math.round(x * 1000) / 1000);
+// Page values come in rule units (g, energy kcal or kJ, cholesterol mg); they are shown in the unit the pack row used.
+function inUnit(ruleValue, key, unit) {
+  if (key === 'energy-kcal' || key === 'energy-kj' || key === 'cholesterol') return key === 'cholesterol' && unit === 'g' ? ruleValue / 1000 : ruleValue;
+  return unit === 'mg' ? ruleValue * 1000 : unit === 'mcg' ? ruleValue * 1e6 : ruleValue;
+}
+const TOLERANCE = { 'energy-kcal': 5, 'energy-kj': 20, cholesterol: 1, sodium: 0.005 };
+/** True when a page value and a pack value (both in rule units) differ by more than a small tolerance. */
+export function valuesDiffer(key, a, b) {
+  const abs = TOLERANCE[key] != null ? TOLERANCE[key] : 0.1;
+  return Math.abs(a - b) > Math.max(abs, 0.05 * Math.max(Math.abs(a), Math.abs(b)));
+}
+/** Rows for the pack nutrition table: [{ name, pack, serve, page, differs }] with display strings. Pure. */
+export function packNutritionRows(pack, nutritionTexts) {
+  if (!pack || !Array.isArray(pack.rows)) return [];
+  const page = parseNutrition(nutritionTexts || []).found;
+  return pack.rows.map((r) => {
+    const p = page[r.rule.key];
+    const pageVal = p && p.basis === 'per-100' ? p.value : null;
+    return {
+      key: r.rule.key, name: r.name,
+      pack: `${fmtValue(r.per100.value)} ${r.per100.unit}`,
+      serve: r.perServe ? `${fmtValue(r.perServe.value)} ${r.perServe.unit}` : '',
+      page: pageVal == null ? '' : `${fmtValue(inUnit(pageVal, r.rule.key, r.per100.unit))} ${r.per100.unit}`,
+      differs: pageVal != null && valuesDiffer(r.rule.key, pageVal, r.rule.value)
+    };
+  });
+}
+function buildPackNutrition(doc, facts, ctx) {
+  const pack = facts.packNutrition;
+  const rows = packNutritionRows(pack, facts.nutritionTexts);
+  if (!rows.length) return null;
+  const d = el(doc, 'details', { cls: 'packnut', attrs: { open: '' } });
+  d.appendChild(el(doc, 'summary', { text: STRINGS.packNutritionTitle }));
+  const withServe = rows.some((r) => r.serve);
+  const withPage = rows.some((r) => r.page);
+  const head = ['Nutrient', `Pack ${pack.basis}`, ...(withServe ? ['Pack per serve'] : []), ...(withPage ? [`Page ${pack.basis}`, ''] : [])];
+  const table = el(doc, 'table', { cls: 'nut' });
+  table.appendChild(el(doc, 'tr', { children: head.map((h) => el(doc, 'th', { text: h })) }));
+  for (const r of rows) {
+    const cells = [r.name, r.pack, ...(withServe ? [r.serve] : []), ...(withPage ? [r.page, r.differs ? STRINGS.differsTag : ''] : [])];
+    table.appendChild(el(doc, 'tr', { attrs: r.differs ? { 'data-cc-differs': '1' } : {}, children: cells.map((c) => el(doc, 'td', { text: c })) }));
+  }
+  d.appendChild(table);
+  d.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.packNutritionNote} Read from gallery image ${pack.imageIndex}.` }));
+  if (ctx.actions && ctx.actions.openImage) d.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(pack.imageIndex)));
+  return d;
+}
 function groupByClaim(results) {
   const map = new Map();
   for (const r of results) {
@@ -325,7 +411,10 @@ function buildGroup(doc, group, ctx, facts, uidBase) {
   const g = el(doc, 'div', { cls: 'group' });
   g.appendChild(el(doc, 'h3', { cls: 'claimhead', text: `Claim: '${first.claimPhrase}'` }));
   const chips = el(doc, 'div');
-  for (const label of first.claimSources || []) chips.appendChild(el(doc, 'span', { cls: 'chip', text: label }));
+  [...new Set(first.claimSources || [])].forEach((label, i) => {
+    if (i) chips.appendChild(doc.createTextNode(' \u00b7 '));
+    chips.appendChild(el(doc, 'span', { cls: 'chip', text: label }));
+  });
   g.appendChild(chips);
   if (first.confidence === 'stated-in-description') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.descriptionCaution }));
   if (first.confidence === 'from-image') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.imageCaution }));
@@ -371,6 +460,14 @@ function buildWrap(doc, results, facts, ctx, host, shadow, open) {
       if (ctx.actions && ctx.actions.openImage) alert.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(ctx.compare.imageIndex)));
     }
     panel.appendChild(alert);
+  } else if (ctx.compare && ctx.compare.match) {
+    const note = el(doc, 'div', { cls: 'matchnote', attrs: { role: 'status' } });
+    note.appendChild(el(doc, 'p', { cls: 'msg', text: STRINGS.matchPack }));
+    if (ctx.compare.imageIndex) {
+      note.appendChild(el(doc, 'p', { cls: 'small', text: `Pack text read from gallery image ${ctx.compare.imageIndex}.` }));
+      if (ctx.actions && ctx.actions.openImage) note.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(ctx.compare.imageIndex)));
+    }
+    panel.appendChild(note);
   }
   let uid = 0;
   for (const group of groupByClaim(results)) {
@@ -378,8 +475,9 @@ function buildWrap(doc, results, facts, ctx, host, shadow, open) {
     uid += group.length;
   }
   panel.appendChild(buildIngredients(doc, facts, results, ctx));
-  const commit = String((ctx.info && ctx.info.rulesCommit) || '').slice(0, 7);
-  panel.appendChild(el(doc, 'p', { cls: 'foot', text: `${STRINGS.footer} Rules: off-claims ${commit}.` }));
+  const packTable = buildPackNutrition(doc, facts, ctx);
+  if (packTable) panel.appendChild(packTable);
+  panel.appendChild(el(doc, 'p', { cls: 'foot', text: footerText(ctx.info) }));
   wrap.appendChild(panel);
   wrap.appendChild(pill);
   return wrap;

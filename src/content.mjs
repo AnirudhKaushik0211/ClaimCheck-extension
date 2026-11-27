@@ -8,17 +8,23 @@ import { startOcr } from './ocr-client.mjs';
 import { ocrIngredients, cleanOcrText } from './ocr-text.mjs';
 import { assessDifference } from './ingredient-diff.mjs';
 import { isAllowedImageUrl } from './image-allow.mjs';
+import { parsePackNutrition } from './pack-nutrition.mjs';
+import { findDisclaimer } from './ocr-hits.mjs';
 const RETRY_DELAYS_MS = [1000, 2500, 5000];
 const NAV_DEBOUNCE_MS = 400;
 const NAV_POLL_MS = 1000;
 const MAX_CACHE_ENTRIES = 200;
 const DAY_MS = 86400000;
 const CACHE_PREFIX = 'ocr:';
+const IMG_CACHE_PREFIX = 'ocr:img:';
+const MAX_CACHED_TEXT = 4000;
 const OCR_SOURCE_LABEL = 'Pack image (OCR)';
-const run = { info: null, asin: null, gen: 0, timers: [], job: null, facts: null, results: [], watching: false, navTimer: null, view: null };
-function freshView() { return { ocr: { phase: 'idle' }, compare: { phase: 'idle' } }; }
+const PASSES = ['p2', 'p1', 'p3'];
+const run = { info: null, asin: null, gen: 0, timers: [], job: null, facts: null, page: null, results: [], pageResults: [], watching: false, navTimer: null, view: null, reads: {}, want: null };
+function freshView() { return { job: { phase: 'idle' }, ocr: { phase: 'idle' }, compare: { phase: 'idle' } }; }
 const localArea = () => { const c = globalThis.chrome; return c && c.storage && c.storage.local ? c.storage.local : null; };
 const currentAsin = () => asinFromUrl(location.hostname, location.pathname, location.search);
+const imgId = (u) => (String(u).split('/').pop() || '').split('.')[0];
 function later(fn, ms) { run.timers.push(setTimeout(fn, ms)); }
 function stopJob() {
   if (run.job) { run.job.cancel(); run.job = null; }
@@ -29,168 +35,200 @@ function removeHosts() {
 function draw() {
   if (!run.facts) return;
   try {
-    renderBadge(document, run.results, run.facts, { info: run.info, pageUrl: location.href, ocr: run.view.ocr, compare: run.view.compare, actions: run.actions });
+    renderBadge(document, run.results, run.facts, { info: run.info, pageUrl: location.href, ocr: run.view.ocr, compare: run.view.compare, job: run.view.job, actions: run.actions });
   } catch (e) {
     console.debug('[ClaimCheck] render failed', e && e.name);
   }
 }
-async function autoReadOn() {
+async function setting(key, dflt) {
   const a = localArea();
-  if (!a) return true;
-  try { return ((await a.get('settings')).settings || {}).autoRead !== false; } catch (e) { return true; }
+  if (!a) return dflt;
+  try { const v = ((await a.get('settings')).settings || {})[key]; return dflt ? v !== false : v === true; } catch (e) { return dflt; }
 }
-async function autoCompareOn() {
+/** Per-image cache: the OCR reads of one gallery image, by image id, for cacheTtlDays. */
+async function readImageCache(urls) {
   const a = localArea();
-  if (!a) return false;
-  try { return ((await a.get('settings')).settings || {}).autoCompare === true; } catch (e) { return false; }
-}
-async function readCache(asin) {
-  const a = localArea();
-  if (!a || !asin) return null;
+  const reads = {};
+  if (!a) return reads;
   try {
-    const entry = (await a.get(CACHE_PREFIX + asin))[CACHE_PREFIX + asin];
-    if (!entry || typeof entry.ts !== 'number') return null;
-    const ttl = (entry.found ? OCR_CONFIG.cacheTtlDays : OCR_CONFIG.negativeCacheTtlDays) * DAY_MS;
-    return Date.now() - entry.ts <= ttl ? entry : null;
-  } catch (e) { return null; }
+    const keys = urls.map((u) => IMG_CACHE_PREFIX + imgId(u));
+    const got = await a.get(keys);
+    const ttl = OCR_CONFIG.cacheTtlDays * DAY_MS;
+    keys.forEach((k, i) => {
+      const e = got && got[k];
+      if (e && typeof e.ts === 'number' && Date.now() - e.ts <= ttl && e.reads && typeof e.reads === 'object') reads[i + 1] = e.reads;
+    });
+  } catch (e) { /* no cache */ }
+  return reads;
 }
-async function writeCache(asin, entry) {
+async function writeImageCache(url, reads) {
   const a = localArea();
-  if (!a || !asin) return;
+  if (!a || !url) return;
   try {
-    await a.set({ [CACHE_PREFIX + asin]: { ts: Date.now(), ...entry } });
+    await a.set({ [IMG_CACHE_PREFIX + imgId(url)]: { ts: Date.now(), reads } });
     const all = await a.get(null);
-    const keys = Object.keys(all || {}).filter((k) => k.startsWith(CACHE_PREFIX)).sort((x, y) => all[y].ts - all[x].ts);
+    const keys = Object.keys(all || {}).filter((k) => k.startsWith(CACHE_PREFIX)).sort((x, y) => (all[y].ts || 0) - (all[x].ts || 0));
     if (keys.length > MAX_CACHE_ENTRIES) await a.remove(keys.slice(MAX_CACHE_ENTRIES));
   } catch (e) { console.debug('[ClaimCheck] cache not written'); }
 }
-async function dropCache(asin) {
+async function dropImageCache(urls) {
   const a = localArea();
-  if (!a || !asin) return;
-  try { await a.remove(CACHE_PREFIX + asin); } catch (e) { /* nothing to drop */ }
+  if (!a) return;
+  try { await a.remove(urls.map((u) => IMG_CACHE_PREFIX + imgId(u))); } catch (e) { /* nothing to drop */ }
 }
-/** Shows ingredients read from the image: updates facts, re-runs the rules and redraws in place. */
-function presentIngredients(best, rawText, refined, running, imageIndex, confidence) {
+/** What the pack read has found so far, from every read of every image. */
+function analyse(reads, total, running) {
+  const out = { ing: null, nutrition: null, disclaimer: null, covered: false };
+  const indices = Object.keys(reads).map(Number).sort((a, b) => a - b);
+  for (const i of indices) {
+    const r = reads[i];
+    if (!out.ing) {
+      for (const p of PASSES) {
+        const best = r[p] && ocrIngredients(r[p].text);
+        if (!best) continue;
+        const refined = p === 'p2' || (!running && r[p].confidence >= OCR_CONFIG.pass2.onlyBelowConfidence);
+        out.ing = { index: i, best, raw: r[p].text, refined, confidence: r[p].confidence };
+        break;
+      }
+    }
+    for (const p of PASSES) {
+      if (!r[p]) continue;
+      const t = parsePackNutrition(r[p].lines || r[p].text, { minConf: OCR_CONFIG.nutritionMinConfidence, conf: r[p].lines ? 100 : r[p].confidence });
+      if (t && t.rows.length && (!out.nutrition || t.rows.length > out.nutrition.rows.length)) out.nutrition = { imageIndex: i, rows: t.rows, basis: t.basis };
+      if (!out.disclaimer && findDisclaimer(r[p].text)) out.disclaimer = { found: true, imageIndex: i };
+    }
+  }
+  out.covered = total > 0 && Array.from({ length: total }, (_, k) => k + 1).every((i) => reads[i]);
+  return out;
+}
+/** Applies the pack reads to the facts, re-runs the rules and redraws in place. */
+function present() {
   const f = run.facts;
-  f.ingredients = { text: best.text, source: 'ocr', truncated: best.truncated, snippet: best.snippet };
-  f.viaOcr = true;
-  f.ocrConfidence = confidence;
-  f.claimSources = f.claimSources.filter((s) => s.kind !== 'ocr');
-  const claimText = stripNonClaimText(cleanOcrText(rawText || ''));
-  if (claimText.trim()) f.claimSources.push({ label: OCR_SOURCE_LABEL, kind: 'ocr', text: claimText });
+  const job = run.view.job;
+  const running = job.phase === 'running';
+  const a = analyse(run.reads, f.imageUrls.length, running);
+  const ended = job.phase === 'done' || (job.phase === 'idle' && a.covered);
+  f.packNutrition = a.nutrition;
+  f.packDisclaimer = a.disclaimer || (a.covered && !running ? { found: false } : null);
+  if (!run.page.ingredients.source) {
+    f.claimSources = run.page.claimSources.filter((s) => s.kind !== 'ocr');
+    if (a.ing) {
+      f.ingredients = { text: a.ing.best.text, source: 'ocr', truncated: a.ing.best.truncated, snippet: a.ing.best.snippet };
+      f.viaOcr = true;
+      f.ocrConfidence = a.ing.confidence;
+      const claimText = stripNonClaimText(cleanOcrText(a.ing.raw || ''));
+      if (claimText.trim()) f.claimSources = [...f.claimSources, { label: OCR_SOURCE_LABEL, kind: 'ocr', text: claimText }];
+      run.view.ocr = { phase: running ? 'running' : 'done', refined: a.ing.refined, imageIndex: a.ing.index, index: job.index, total: job.total };
+    } else if (running) run.view.ocr = { phase: 'running', index: job.index, total: job.total };
+    else run.view.ocr = { phase: ended ? 'none' : job.phase === 'failed' ? 'failed' : job.phase };
+  } else if (a.ing) {
+    const diff = assessDifference(f.ingredients.text, a.ing.best.text);
+    // The alert needs a refined read, or a quick read that was confident enough.
+    const reliable = a.ing.refined || a.ing.confidence >= OCR_CONFIG.negativeClaimMinConfidence;
+    run.view.compare = { phase: running ? 'running' : 'done', diff, alert: diff.differs && reliable, match: !diff.differs && reliable && !running, snippet: a.ing.best.snippet, refined: a.ing.refined, imageIndex: a.ing.index };
+  } else if (running) run.view.compare = { phase: 'running' };
+  else run.view.compare = { phase: ended ? 'none' : job.phase === 'failed' ? 'failed' : 'idle' };
   run.results = evaluate(f);
-  run.view.ocr = { ...run.view.ocr, phase: running ? 'running' : 'done', refined, imageIndex };
   draw();
 }
-function presentCompare(best, refined, running, imageIndex, confidence) {
-  const diff = assessDifference(run.facts.ingredients.text, best.text);
-  // The alert needs a refined read, or a quick read that was confident enough.
-  const reliable = refined || confidence >= OCR_CONFIG.negativeClaimMinConfidence;
-  run.view.compare = { phase: running ? 'running' : 'done', diff, alert: diff.differs && reliable, snippet: best.snippet, refined, imageIndex };
-  draw();
+/** What the page itself leaves open, so the pack read should look for it. */
+function needs(results, page) {
+  return {
+    ingredients: !page.ingredients.source,
+    nutrition: results.some((r) => r.check === 'nutrition' && r.tier === 'cannot-check' && ['no-nutrition', 'nutrition-basis-unclear', 'needs-declared-value'].includes(r.reason)),
+    disclaimer: results.some((r) => r.detail && r.detail.kind === 'disclaimer')
+  };
 }
-/** mode: 'ingredients' (fill in missing page text) or 'compare' (leave rule results on the page text). */
-function runOcr(gen, mode) {
+function stillWanted(want) {
+  const a = analyse(run.reads, run.facts.imageUrls.length, false);
+  return { ingredients: want.ingredients && !a.ing, nutrition: want.nutrition && !a.nutrition, disclaimer: want.disclaimer && !a.disclaimer };
+}
+/** One OCR job for this tab: reads the images not in the cache, for everything still wanted. */
+function runOcr(gen, want) {
   stopJob();
   const f = run.facts;
-  const key = mode === 'compare' ? 'compare' : 'ocr';
-  run.view[key] = { phase: 'running', index: 0, total: f.imageUrls.length };
-  draw();
-  const texts = {};
-  let foundIndex = 0;
-  let quick = null;
+  const left = stillWanted(want);
+  const skip = Object.keys(run.reads).map(Number);
+  if (!(left.ingredients || left.nutrition || left.disclaimer) || skip.length >= f.imageUrls.length) {
+    run.view.job = { phase: 'done' };
+    present();
+    return;
+  }
+  run.view.job = { phase: 'running', index: 0, total: f.imageUrls.length };
+  present();
   const live = () => gen === run.gen;
-  const show = (best, raw, refined, running, conf) => (mode === 'compare' ? presentCompare(best, refined, running, foundIndex, conf) : presentIngredients(best, raw, refined, running, foundIndex, conf));
   run.job = startOcr(f.imageUrls, {
     onProgress: (p) => {
       if (!live()) return;
-      run.view[key] = { ...run.view[key], phase: 'running', pass: p.pass, index: p.index, total: p.total };
-      draw();
+      run.view.job = { phase: 'running', pass: p.pass, index: p.index, total: p.total };
+      present();
     },
     onText: (t) => {
-      if (!live()) return;
-      texts[t.index] = texts[t.index] || {};
-      texts[t.index]['p' + t.pass] = t.text;
-      texts[t.index]['c' + t.pass] = t.confidence;
+      if (!live() || !(t.index >= 1 && t.index <= f.imageUrls.length)) return;
+      const r = run.reads[t.index] = { ...(run.reads[t.index] || {}) };
+      r['p' + t.pass] = { text: t.text.slice(0, MAX_CACHED_TEXT), confidence: t.confidence, ...(t.lines ? { lines: t.lines } : {}) };
+      writeImageCache(f.imageUrls[t.index - 1], r);
+      present();
     },
-    onFound: (m) => {
-      if (!live()) return;
-      foundIndex = m.index;
-      quick = ocrIngredients((texts[m.index] || {}).p1 || '');
-      if (quick) show(quick, texts[m.index].p1, false, true, texts[m.index].c1);
-    },
-    onDone: async (d) => {
+    onFound: () => {},
+    onDone: () => {
       if (!live()) return;
       run.job = null;
-      const t = texts[foundIndex] || {};
-      const refined = d.found && t.p2 ? ocrIngredients(t.p2) : null;
-      const best = refined || quick;
-      if (!d.found || !best) {
-        run.view[key] = { phase: 'none' };
-        draw();
-        await writeCache(f.asin, { found: false });
-        return;
-      }
-      // A confident pass-1 read needs no second pass, so it counts as the settled read.
-      const settled = Boolean(refined) || t.c1 >= OCR_CONFIG.pass2.onlyBelowConfidence;
-      show(best, refined ? t.p2 : t.p1, settled, false, refined ? t.c2 : t.c1);
-      await writeCache(f.asin, { found: true, text: best.text, snippet: best.snippet, truncated: best.truncated, imageIndex: foundIndex, refined: settled, raw: (refined ? t.p2 : t.p1).slice(0, 4000), confidence: refined ? t.c2 : t.c1 });
+      run.view.job = { phase: 'done' };
+      present();
     },
     onError: () => {
       if (!live()) return;
       run.job = null;
-      const had = run.view[key] && (run.facts.ingredients.source === 'ocr' || key === 'compare' && run.view.compare.diff);
-      run.view[key] = had ? { ...run.view[key], phase: 'done' } : { phase: 'failed' };
-      draw();
+      run.view.job = { phase: 'failed' };
+      present();
     }
-  });
+  }, globalThis.chrome, { want: left, skip });
 }
-function applyCache(entry, mode) {
-  const key = mode === 'compare' ? 'compare' : 'ocr';
-  if (!entry.found) { run.view[key] = { phase: 'none' }; draw(); return; }
-  const best = { text: entry.text, snippet: entry.snippet, truncated: Boolean(entry.truncated) };
-  if (mode === 'compare') presentCompare(best, Boolean(entry.refined), false, entry.imageIndex, entry.confidence);
-  else presentIngredients(best, entry.raw, Boolean(entry.refined), false, entry.imageIndex, entry.confidence);
+function wantFor(ingredientsOnly = false) {
+  const n = needs(run.pageResults, run.page);
+  if (ingredientsOnly) return { ingredients: true, nutrition: false, disclaimer: false };
+  return { ingredients: true, nutrition: n.nutrition, disclaimer: n.disclaimer };
 }
-// A claim exists whenever this runs. Without page ingredients the pack read fills them in. With them, the compare runs only by click, or by itself when Auto-compare is on (off by default).
+// A claim exists whenever this runs. Auto-read (default on) reads the pack when the page leaves something open: no ingredients
+// text, a nutrient claim it cannot check, or the Reg 6(1)(b) statement. Auto-compare (default on) reads it to compare page and
+// pack ingredients. Auto-read governs validation reads (nutrition, ingredients fallback, disclaimer); Auto-compare governs the
+// page-vs-pack comparison only, so with Auto-read off the compare job wants ingredients only. One job serves all of these; images already read come from the cache.
 async function maybeAutoOcr(gen) {
   const f = run.facts;
   if (!f.imageUrls.length) return;
-  const mode = f.ingredients.source ? 'compare' : 'ingredients';
-  const cached = await readCache(f.asin);
+  const reads = await readImageCache(f.imageUrls);
+  const autoRead = await setting('autoRead', true);
+  const autoCompare = await setting('autoCompare', true);
   if (gen !== run.gen) return;
-  if (cached) { applyCache(cached, mode); return; }
-  const auto = await autoReadOn();
-  if (gen !== run.gen) return;
-  if (mode === 'compare' && !(await autoCompareOn())) return;
-  if (gen !== run.gen) return;
-  if (!auto) { if (mode === 'ingredients') { run.view.ocr = { phase: 'off' }; draw(); } return; }
-  runOcr(gen, mode);
+  run.reads = reads;
+  const n = needs(run.pageResults, run.page);
+  const primary = autoRead && (n.ingredients || n.nutrition || n.disclaimer);
+  const compareOnly = autoCompare && !n.ingredients;
+  if (primary || compareOnly) { runOcr(gen, wantFor(!autoRead)); return; }
+  if (Object.keys(reads).length) { run.view.job = { phase: 'idle' }; present(); }
+  if (n.ingredients && !autoRead && !(run.facts.ingredients.source === 'ocr')) { run.view.ocr = { phase: 'off' }; draw(); }
 }
 run.actions = {
   openImage(index) {
     const u = run.facts && run.facts.imageUrls[index - 1];
     if (isAllowedImageUrl(u)) window.open(u, '_blank', 'noopener,noreferrer');
   },
-  read() { runOcr(run.gen, 'ingredients'); },
+  read() { runOcr(run.gen, wantFor()); },
   async reread() {
     const gen = run.gen;
-    await dropCache(run.facts.asin);
-    if (gen === run.gen) runOcr(gen, run.view.compare.phase === 'idle' || !run.view.compare.diff ? 'ingredients' : 'compare');
+    stopJob();
+    await dropImageCache(run.facts.imageUrls);
+    if (gen !== run.gen) return;
+    run.reads = {};
+    runOcr(gen, wantFor());
   },
   cancel() {
     stopJob();
-    const had = run.facts && run.facts.ingredients.source === 'ocr';
-    run.view.ocr = had ? { ...run.view.ocr, phase: 'done' } : { phase: 'cancelled' };
-    run.view.compare = run.view.compare.diff ? { ...run.view.compare, phase: 'done' } : { phase: 'idle' };
-    draw();
+    run.view.job = { phase: 'cancelled' };
+    present();
   },
-  async compare() {
-    const gen = run.gen;
-    const cached = await readCache(run.facts.asin);
-    if (gen !== run.gen) return;
-    if (cached) applyCache(cached, 'compare'); else runOcr(gen, 'compare');
-  }
+  compare() { runOcr(run.gen, wantFor()); }
 };
 function runOnce(gen, attemptNo) {
   if (gen !== run.gen) return;
@@ -205,7 +243,10 @@ function runOnce(gen, attemptNo) {
   }
   if (results.length) {
     run.facts = facts;
+    run.page = { ingredients: { ...facts.ingredients }, claimSources: [...facts.claimSources] };
     run.results = results;
+    run.pageResults = results;
+    run.reads = {};
     run.view = freshView();
     draw();
     maybeAutoOcr(gen);
@@ -223,6 +264,7 @@ function begin(asin) {
   run.asin = asin;
   run.facts = null;
   run.results = [];
+  run.reads = {};
   run.view = freshView();
   if (!asin) { removeHosts(); return; }
   const gen = run.gen;

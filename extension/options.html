@@ -9,9 +9,9 @@
 <h1>ClaimCheck</h1>
 <h2>Settings</h2>
 <p><label><input type="checkbox" id="autoRead" checked> Auto-read pack images</label></p>
-<p>When a claim is found and the page has no ingredients text, ClaimCheck downloads the product's own images from Amazon's image server and reads them on your computer. Nothing is sent anywhere else.</p>
-<p><label><input type="checkbox" id="autoCompare"> Auto-compare with pack</label></p>
-<p>Off by default. When the page already lists ingredients, ClaimCheck compares them with the pack image only when you click Compare with pack. Turn this on to do it automatically, which downloads up to 6 product images on each page with a claim.</p>
+<p>When a claim is found and the page leaves something open (no ingredients text, or a nutrient claim with no value on the page, or the "contains naturally occurring sugars" statement), ClaimCheck downloads the product's own images from Amazon's image server and reads them on your computer. Nothing is sent anywhere else.</p>
+<p><label><input type="checkbox" id="autoCompare" checked> Auto-compare with pack</label></p>
+<p>On by default. When the page already lists ingredients, ClaimCheck also reads the pack images and compares the two lists. This runs only on product pages with a claim, once per product (results are kept on this device for 30 days), and reads at most 6 images for about 20 seconds of computer time. Turn it off to compare only when you click Compare with pack.</p>
 <h2>Feedback</h2>
 <p>Stored only in this browser. Nothing is sent anywhere.</p>
 <p>

@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.2.0","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
+const BUILD_INFO = Object.freeze({"version":"0.2.1","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
 // ---- urls ----
 // Amazon.in product URL recognition. One place decides which URLs are product pages and what their ASIN is.
 // The manifest match and exclude patterns are kept consistent with this by tests/manifest.test.mjs.
@@ -51,26 +51,41 @@ const IMAGE_URL_RE = /^https:\/\/m\.media-amazon\.com\/images\/I\/[A-Za-z0-9%._+
 function isAllowedImageUrl(u) {
   return typeof u === 'string' && u.length <= 300 && IMAGE_URL_RE.test(u);
 }
+const SIZE_TOKEN_RE = /\._([A-Za-z0-9_,]+)_\.(jpg|jpeg|png|webp)$/;
+/**
+ * The largest useful variant of a gallery image URL: any size token (._SL1000_., ._SX679_., ._AC_SY300_SX300_.) becomes ._SL1500_.
+ * An ._SL1500_. or ._AC_SL1500_. token is kept as it is. The server never enlarges past the original, so this is the original
+ * size for images up to 1500 px, and the OCR pass works at 1500 px at most anyway. A URL with no size token is left unchanged.
+ */
+function largestImageUrl(u) {
+  if (typeof u !== 'string') return u;
+  const m = SIZE_TOKEN_RE.exec(u);
+  if (!m || /^(?:AC_)?SL1500$/.test(m[1])) return u;
+  return u.slice(0, m.index) + '._SL1500_.' + m[2];
+}
 
 // ---- ocr-config ----
 // Tunable OCR parameters (set from the 0.2.0 benchmark). Every OCR cap, size and model choice lives here; no literals elsewhere.
-// Pass 1 scans gallery images with the fast model and stops at the first ingredients list. Pass 2 re-reads that one image
-// at a larger size, only when pass 1 was not confident.
+// Pass 1 scans gallery images with the fast model. One job looks for the ingredients list, the nutrition table and the
+// Reg 6(1)(b) statement together, and stops when everything it was asked for is found or the caps are hit.
+// Retry (pass 3): when an image still lacks something wanted and its text is small or read with low confidence, it is read once
+// more, cropped to Tesseract's largest text block and enlarged. Pass 2 re-reads the ingredients image at a larger size,
+// only when pass 1 was not confident.
 const OCR_CONFIG = Object.freeze({
   maxImages: 6,
   scanOrder: Object.freeze([1, 2, 3, 4, 5, 0]),
   totalMs: 20000,
   perImageMs: 10000,
   maxImageBytes: 6000000,
-  minListTokens: 5,
   pass1: Object.freeze({ model: 'fast', maxLongSidePx: 1500, upscale: false }),
   pass2: Object.freeze({ model: 'fast', maxLongSidePx: 2000, upscale: true, onlyBelowConfidence: 60 }),
+  retry: Object.freeze({ belowWordHeightPx: 14, belowConfidence: 60, targetWordHeightPx: 28, minScale: 2, maxScale: 3, maxLongSidePx: 3000, padPx: 12 }),
   refine: true,
   idleTerminateMs: 60000,
   idleCloseMs: 65000,
   negativeClaimMinConfidence: 70,
-  cacheTtlDays: 30,
-  negativeCacheTtlDays: 30
+  nutritionMinConfidence: 70,
+  cacheTtlDays: 30
 });
 
 // ---- background ----
@@ -148,7 +163,7 @@ function createRelay(api, config = {}) {
     try {
       const port = await ensureEngine();
       if (current !== job) return;
-      port.postMessage({ type: 'start', jobId: job.id, urls: job.urls });
+      port.postMessage({ type: 'start', jobId: job.id, urls: job.urls, ...(job.want ? { want: job.want } : {}), ...(job.skip ? { skip: job.skip } : {}) });
     } catch (e) {
       send(job, { type: 'error', error: 'engine-unavailable' });
       finish(job);
@@ -162,7 +177,9 @@ function createRelay(api, config = {}) {
       if (job || !msg || msg.type !== 'start' || !Array.isArray(msg.urls)) return;
       const urls = msg.urls.slice(0, MAX_URLS);
       if (!urls.length || !urls.every(isAllowedImageUrl)) { try { port.postMessage({ type: 'error', error: 'url-not-allowed' }); } catch (e) { /* closed */ } return; }
-      job = { id: nextId++, port, urls };
+      const want = msg.want && typeof msg.want === 'object' ? { ingredients: msg.want.ingredients === true, nutrition: msg.want.nutrition === true, disclaimer: msg.want.disclaimer === true } : null;
+      const skip = Array.isArray(msg.skip) ? msg.skip.filter((n) => Number.isInteger(n) && n >= 1 && n <= MAX_URLS).slice(0, MAX_URLS) : null;
+      job = { id: nextId++, port, urls, ...(want ? { want } : {}), ...(skip ? { skip } : {}) };
       queue.push(job);
       pump();
     });
