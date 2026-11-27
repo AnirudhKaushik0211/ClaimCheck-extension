@@ -19,10 +19,23 @@ test('makeRecord builds a valid record without query or hash in the URL', () => 
   assert.deepEqual(validateRecord(r), r);
   assert.match(r.id, /^[0-9a-f-]{36}$/);
 });
+test('schema 2 records carry claim sources and the OCR flag; schema 1 records still load', () => {
+  const s = state();
+  s.result = { ...s.result, claimSources: ['Title', 'Product details: Specialty', 'x'.repeat(80)], viaOcr: true };
+  const r = makeRecord(s, { reason: 'other', note: '' }, info);
+  assert.equal(r.schema, 2);
+  assert.deepEqual(r.claimSources.slice(0, 2), ['Title', 'Product details: Specialty']);
+  assert.equal(r.claimSources[2].length, 40);
+  assert.equal(r.viaOcr, true);
+  const old = { ...r, schema: 1 }; delete old.claimSources; delete old.viaOcr;
+  const v = validateRecord(old);
+  assert.deepEqual([v.schema, v.claimSources, v.viaOcr], [2, [], false]);
+  assert.equal(validateRecord({ ...r, ingredientsSource: 'ocr' }).ingredientsSource, 'ocr');
+});
 test('validateRecord rejects bad input and drops unknown fields', () => {
   const r = makeRecord(state(), { reason: 'other', note: '' }, info);
   assert.equal(validateRecord(null), null);
-  assert.equal(validateRecord({ ...r, schema: 2 }), null);
+  assert.equal(validateRecord({ ...r, schema: 3 }), null);
   assert.equal(validateRecord({ ...r, claim: 'not-a-claim' }), null);
   assert.equal(validateRecord({ ...r, reason: 'nope' }), null);
   assert.equal(validateRecord({ ...r, ts: 'yesterday' }), null);

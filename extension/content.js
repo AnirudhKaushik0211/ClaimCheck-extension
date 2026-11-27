@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.1.0","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
+const BUILD_INFO = Object.freeze({"version":"0.2.0","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
 // ---- vendor/rules ----
 // Rules engine for "label claims vs ingredients". Pure functions only.
 // No imports, no I/O, no DOM, no Node APIs: runs unchanged in Node and in a browser.
@@ -655,6 +655,78 @@ function textOf(el, maxChars = 40000) {
   return normalizeText(parts.join(''));
 }
 
+// ---- urls ----
+// Amazon.in product URL recognition. One place decides which URLs are product pages and what their ASIN is.
+// The manifest match and exclude patterns are kept consistent with this by tests/manifest.test.mjs.
+const HOSTS = new Set(['www.amazon.in', 'amazon.in', 'm.amazon.in']);
+const ASIN = '([A-Z0-9]{10})';
+const PATH_FORMS = [
+  new RegExp(`^/(?:[^/]+/)?dp/${ASIN}(?:/|$)`),
+  new RegExp(`^/(?:[^/]+/)?product/${ASIN}(?:/|$)`),
+  new RegExp(`^/gp/product/${ASIN}(?:/|$)`),
+  new RegExp(`^/gp/aw/d/${ASIN}(?:/|$)`),
+  new RegExp(`^/gp/aw/dp/${ASIN}(?:/|$)`),
+  new RegExp(`^/exec/obidos/ASIN/${ASIN}(?:/|$)`),
+  new RegExp(`^/o/${ASIN}(?:/|$)`)
+];
+const QUERY_PATHS = ['/dp', '/gp/product', '/product', '/gp/aw/d'];
+// Leading path prefixes that are never product pages. A prefix matches the whole path or a path below it.
+const BLOCKED_PREFIXES = [
+  '/gp/cart', '/cart', '/gp/buy', '/checkout', '/ap', '/gp/css', '/gp/your-account', '/your-account',
+  '/gp/registry/wishlist', '/hz/wishlist', '/wishlist', '/s', '/gp/goldbox', '/deals', '/gp/bestsellers',
+  '/product-reviews', '/gp/aw/c', '/gp/aw/ya', '/gp/aw/o'
+];
+const underPrefix = (path, prefix) => path === prefix || path.startsWith(prefix + '/');
+function blocked(pathname) {
+  if (BLOCKED_PREFIXES.some((p) => underPrefix(pathname, p))) return true;
+  return /^\/.+\/checkout\//.test(pathname);
+}
+/** Returns the 10-character ASIN of a product URL, or null when the URL is not a product page. */
+function asinFromUrl(hostname, pathname, search) {
+  if (!HOSTS.has(hostname) || typeof pathname !== 'string' || !pathname.startsWith('/')) return null;
+  if (blocked(pathname)) return null;
+  for (const rx of PATH_FORMS) {
+    const m = rx.exec(pathname);
+    if (m) return m[1];
+  }
+  if (QUERY_PATHS.some((p) => underPrefix(pathname, p))) {
+    const q = new URLSearchParams(search || '');
+    for (const [k, v] of q) if (k.toLowerCase() === 'asin' && /^[A-Z0-9]{10}$/.test(v)) return v;
+  }
+  return null;
+}
+function isProductPage(hostname, pathname, search) {
+  return asinFromUrl(hostname, pathname, search) !== null;
+}
+
+// ---- image-allow ----
+// Allowlist for image URLs the extension may download. Used by the page reader, the service worker and the offscreen page.
+const IMAGE_URL_RE = /^https:\/\/m\.media-amazon\.com\/images\/I\/[A-Za-z0-9%._+,\-]+\.(?:jpg|jpeg|png|webp)$/;
+function isAllowedImageUrl(u) {
+  return typeof u === 'string' && u.length <= 300 && IMAGE_URL_RE.test(u);
+}
+
+// ---- ocr-config ----
+// Tunable OCR parameters (set from the 0.2.0 benchmark). Every OCR cap, size and model choice lives here; no literals elsewhere.
+// Pass 1 scans gallery images with the fast model and stops at the first ingredients list. Pass 2 re-reads that one image
+// at a larger size, only when pass 1 was not confident.
+const OCR_CONFIG = Object.freeze({
+  maxImages: 6,
+  scanOrder: Object.freeze([1, 2, 3, 4, 5, 0]),
+  totalMs: 20000,
+  perImageMs: 10000,
+  maxImageBytes: 6000000,
+  minListTokens: 5,
+  pass1: Object.freeze({ model: 'fast', maxLongSidePx: 1500, upscale: false }),
+  pass2: Object.freeze({ model: 'fast', maxLongSidePx: 2000, upscale: true, onlyBelowConfidence: 60 }),
+  refine: true,
+  idleTerminateMs: 60000,
+  idleCloseMs: 65000,
+  negativeClaimMinConfidence: 70,
+  cacheTtlDays: 30,
+  negativeCacheTtlDays: 30
+});
+
 // ---- claims ----
 // Claim detection from the title and feature bullets. Pure functions.
 // Synonyms follow FSS Advertising and Claims Regs 2018 (Version IV, 14.12.2022) Schedule II:
@@ -716,29 +788,61 @@ const PATTERNS = [
   ['cholesterol', [re(String.raw`\b${NM_FREE}[\s-]+cholesterol\b|\bcholesterol[\s-]*free\b|\blow[\s-]+(?:in\s+)?cholesterol\b`)]]
 ];
 const CLAIM_IDS = PATTERNS.map(([id]) => id);
-function findClaimPhrase(text, patterns) {
+const NEGATION_RE = /\b(?:not|isn['\u2019]t|aren['\u2019]t|never)\b/i;
+const COMPARISON_RE = /\b(?:unlike|compared\s+(?:to|with)|than|versus|vs\.?|instead\s+of|as\s+opposed\s+to|other\s+brands?|regular|ordinary)\b/i;
+const DISCLAIMER_RE = /\b(?:disclaimer|may\s+contain|actual\s+product|images?\s+(?:shown|for\s+illustration)|we\s+strive|also\s+available|available\s+in|variants?)\b/i;
+const HEALTH_RE = /\b(?:help(?:s|ing)?|maintain|support|promote|manage|reduc(?:e|es|ing)|lower(?:s|ing)?|control)\b/i;
+const HEALTH_GUARDED = new Set(['cholesterol', 'low-energy', 'low-fat', 'low-saturated-fat', 'low-sugar', 'low-sodium', 'very-low-sodium', 'low-gi']);
+const NEGATION_WINDOW = 20;
+const HEALTH_WINDOW = 25;
+const PHRASE_MAX = 60;
+const PRIORITY_STATED = new Set(['title', 'bullets', 'details']);
+function clauses(text) {
+  return String(text || '').normalize('NFKC').split(/(?<=[.;!?\n|\u2022])(?!\d)/).map((c) => c.trim()).filter(Boolean);
+}
+function findInClause(claim, clause, patterns) {
+  if (clause.endsWith('?') || DISCLAIMER_RE.test(clause)) return null;
   for (const rx of patterns) {
-    const m = rx.exec(text);
-    if (!m) continue;
-    const before = text.slice(Math.max(0, m.index - 12), m.index);
-    if (/\b(?:not|isn['\u2019]t)\b/i.test(before)) continue;
-    return m[0].slice(0, 60);
+    const g = new RegExp(rx.source, rx.flags.replace('g', '') + 'g');
+    for (const m of clause.matchAll(g)) {
+      const before = clause.slice(0, m.index);
+      if (NEGATION_RE.test(before.slice(-NEGATION_WINDOW)) || COMPARISON_RE.test(before)) continue;
+      if (HEALTH_GUARDED.has(claim) && HEALTH_RE.test(before.slice(-HEALTH_WINDOW))) continue;
+      return m[0].slice(0, PHRASE_MAX);
+    }
   }
   return null;
 }
-/** One entry per claim. The title is preferred, then the first bullet that has it. */
-function detectPageClaims(titleText, bulletTexts) {
-  const sources = [['title', titleText]];
-  (bulletTexts || []).forEach((b, i) => sources.push(['bullet ' + (i + 1), b]));
+/**
+ * sources: [{label, kind, text}] in priority order. One entry per claim:
+ * { claim, phrase, sources: [labels], confidence: 'stated-on-page' | 'stated-in-description' | 'from-image' }.
+ */
+function detectClaimsFromSources(sources) {
+  const prepared = (sources || []).filter((s) => s && typeof s.text === 'string' && s.text).map((s) => ({ ...s, parts: clauses(s.text) }));
   const out = [];
   for (const [claim, patterns] of PATTERNS) {
-    for (const [source, raw] of sources) {
-      if (typeof raw !== 'string' || !raw) continue;
-      const phrase = findClaimPhrase(raw.normalize('NFKC'), patterns);
-      if (phrase) { out.push({ claim, phrase, source }); break; }
+    let phrase = null;
+    const labels = [];
+    const kinds = [];
+    for (const s of prepared) {
+      let hit = null;
+      for (const c of s.parts) { hit = findInClause(claim, c, patterns); if (hit) break; }
+      if (!hit) continue;
+      if (!phrase) phrase = hit;
+      if (!labels.includes(s.label)) labels.push(s.label);
+      kinds.push(s.kind);
     }
+    if (!phrase) continue;
+    const confidence = kinds.some((k) => PRIORITY_STATED.has(k)) ? 'stated-on-page' : kinds.some((k) => k !== 'ocr') ? 'stated-in-description' : 'from-image';
+    out.push({ claim, phrase, sources: labels, confidence });
   }
   return out;
+}
+/** One entry per claim from the title and bullets. Kept for callers that only have those two. */
+function detectPageClaims(titleText, bulletTexts) {
+  const sources = [{ label: 'title', kind: 'title', text: titleText }];
+  (bulletTexts || []).forEach((b, i) => sources.push({ label: 'bullet ' + (i + 1), kind: 'bullets', text: b }));
+  return detectClaimsFromSources(sources).map((c) => ({ claim: c.claim, phrase: c.phrase, source: c.sources[0] }));
 }
 
 // ---- nutrition ----
@@ -829,8 +933,7 @@ function parseNutrition(texts) {
 }
 // ---- parser ----
 // Reads the product sections of an Amazon.in page. Pure function over a Document.
-// Text only. Nothing outside the sections listed here is read.
-
+// Text only. Nothing outside the sections listed here is read. Questions, answers and reviews are never read.
 const SOURCES = [
   ['important-information', ['#important-information']],
   ['product-description', ['#productDescription', '#productDescription_feature_div']],
@@ -843,27 +946,56 @@ const MAX_INGREDIENTS = 2500;
 const MAX_TITLE = 300;
 const MAX_BULLET = 600;
 const MAX_BULLETS = 15;
-
-function extractIngredients(sectionText) {
-  const m = LABEL_RE.exec(sectionText || '');
+const MAX_DETAIL_ROWS = 60;
+const MAX_SCRIPT_READ = 400000;
+const CLAIM_LABELS = [[/^specialty$/i, 'Specialty'], [/^special features?$/i, 'Special feature'], [/^diet type$/i, 'Diet type'], [/^allergen information$/i, 'Allergen information']];
+const DROP_HEADING_RE = /^(?:ingredients?|directions?(?:\s+for\s+use)?|legal\s+disclaimer|safety\s+information|indications?|nutrition(?:al)?\s+(?:information|facts|value))\s*:?/i;
+const ANY_HEADING_RE = /^[A-Z][A-Za-z &/,'-]{2,40}:/;
+/** Where the ingredients block sits in a text: { start, end } (end is exclusive), or null. */
+function ingredientsSpan(sectionText) {
+  const text = sectionText || '';
+  const m = LABEL_RE.exec(text);
   if (!m) return null;
-  let rest = sectionText.slice(m.index + m[0].length);
-  const stop = STOP_RE.exec(rest);
-  if (stop) rest = rest.slice(0, stop.index);
-  let text = rest.replace(/\s+/g, ' ').trim();
+  const from = m.index + m[0].length;
+  const stop = STOP_RE.exec(text.slice(from));
+  return { start: m.index, labelEnd: from, end: stop ? from + stop.index : text.length };
+}
+function extractIngredients(sectionText) {
+  const span = ingredientsSpan(sectionText);
+  if (!span) return null;
+  let text = sectionText.slice(span.labelEnd, span.end).replace(/\s+/g, ' ').trim();
   if (text.length < 3) return null;
   let truncated = false;
   if (text.length > MAX_INGREDIENTS) { text = text.slice(0, MAX_INGREDIENTS); truncated = true; }
   return { text, truncated };
 }
-
+/** Removes the ingredients block and the legal disclaimer tail, so that claim words inside them are not read as claims. */
+function stripNonClaimText(text) {
+  let t = text || '';
+  const span = ingredientsSpan(t);
+  if (span) t = t.slice(0, span.start) + '\n' + t.slice(span.end);
+  const legal = /\blegal\s+disclaimer\s*:?/i.exec(t);
+  if (legal) t = t.slice(0, legal.index);
+  return t;
+}
+/** Keeps the unlabelled lead and unknown headings of #important-information; drops Ingredients, Directions, Legal disclaimer, Safety, Indications, Nutrition. */
+function importantClaimText(text) {
+  const keep = [];
+  let dropping = false;
+  for (const line of (text || '').split('\n')) {
+    const t = line.trim();
+    if (DROP_HEADING_RE.test(t)) { dropping = true; continue; }
+    if (ANY_HEADING_RE.test(t)) dropping = false;
+    if (!dropping) keep.push(line);
+  }
+  return keep.join('\n');
+}
 function safe(name, fn, fallback) {
   try { return fn(); } catch (e) {
     console.debug('[ClaimCheck] source skipped', name);
     return fallback;
   }
 }
-
 function firstElement(doc, selectors) {
   for (const s of selectors) {
     const el = doc.querySelector(s);
@@ -871,41 +1003,96 @@ function firstElement(doc, selectors) {
   }
   return null;
 }
-
-function readMeta(doc) {
-  const meta = {};
+const tidy = (s) => String(s || '').replace(/\s+/g, ' ').replace(/^[\s:\-]+|[\s:]+$/g, '').trim();
+/** Rows of the product-details areas as [{label, value}]. */
+function readDetailRows(doc) {
   const rows = [];
-  for (const li of doc.querySelectorAll('#detailBullets_feature_div li')) rows.push(textOf(li, 2000));
-  if (!rows.length) {
-    for (const tr of doc.querySelectorAll('#productDetails_techSpec_section_1 tr, #productDetails_detailBullets_sections1 tr')) {
-      const th = tr.querySelector('th'); const td = tr.querySelector('td');
-      if (th && td) rows.push(textOf(th, 200) + ' : ' + textOf(td, 2000));
-    }
+  const add = (label, value) => {
+    const l = tidy(label); const v = tidy(value);
+    if (l && v && rows.length < MAX_DETAIL_ROWS) rows.push({ label: l, value: v });
+  };
+  for (const li of doc.querySelectorAll('#detailBullets_feature_div li, #detailBulletsWrapper_feature_div li, #productFactsDesktopExpander li')) {
+    const t = textOf(li, 2000).replace(/\s+/g, ' ');
+    const i = t.indexOf(':');
+    if (i > 0) add(t.slice(0, i), t.slice(i + 1));
   }
-  for (const row of rows) {
-    const i = row.indexOf(':');
-    if (i < 0) continue;
-    const label = row.slice(0, i).replace(/\s+/g, ' ').trim().toLowerCase();
-    const value = clip(row.slice(i + 1).replace(/\s+/g, ' ').trim(), 120);
-    if (!value) continue;
-    if (label === 'manufacturer' && !meta.manufacturer) meta.manufacturer = value;
-    else if (label === 'generic name' && !meta.genericName) meta.genericName = value;
-    else if (label === 'net quantity' && !meta.netQuantity) meta.netQuantity = value;
+  const tableSelectors = ['#productDetails_techSpec_section_1', '#productDetails_techSpec_section_2', '#productDetails_detailBullets_sections1', '#productDetails_db_sections',
+    '#technicalSpecifications_section_1', '#item_details', '#prodDetails', '#productOverview_feature_div', '#productFactsDesktopExpander', '#poExpander'].map((s) => s + ' tr').join(', ') + ', tr[class*="po-"], table.voyager-ns-desktop-table tr, table.prodDetTable tr';
+  for (const tr of doc.querySelectorAll(tableSelectors)) {
+    const cells = tr.querySelectorAll('th, td');
+    if (cells.length >= 2) add(textOf(cells[0], 200), textOf(cells[1], 2000));
+  }
+  for (const f of doc.querySelectorAll('.product-facts-detail')) {
+    const l = f.querySelector('.a-col-left'); const r = f.querySelector('.a-col-right');
+    if (l && r) add(textOf(l, 200), textOf(r, 2000));
+  }
+  const seen = new Set();
+  return rows.filter((r) => { const k = r.label.toLowerCase() + '|' + r.value.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+function metaFromRows(rows) {
+  const meta = {};
+  for (const { label, value } of rows) {
+    const l = label.toLowerCase();
+    const v = clip(value, 120);
+    if (l === 'manufacturer' && !meta.manufacturer) meta.manufacturer = v;
+    else if (l === 'generic name' && !meta.genericName) meta.genericName = v;
+    else if (l === 'net quantity' && !meta.netQuantity) meta.netQuantity = v;
   }
   return meta;
 }
-
 function asinFromPath(pathname) {
-  const m = /^\/(?:[^/]+\/)?(?:dp|gp\/product)\/([A-Z0-9]{10})(?:[/?]|$)/.exec(pathname || '');
-  return m ? m[1] : null;
+  return asinFromUrl('www.amazon.in', pathname || '', '');
 }
-
+const imageId = (u) => (u.split('/').pop() || '').split('.')[0];
+const SIZE_TOKEN_RE = /\._[A-Za-z0-9_,]+_\.(jpg|jpeg|png|webp)$/;
+const bigger = (u) => u.replace(SIZE_TOKEN_RE, '._SL1500_.$1');
+/** Product gallery image URLs on Amazon's image server, main image first. Never evaluates page script. */
+function readImageUrls(doc) {
+  const found = [];
+  safe('image-main', () => {
+    const img = doc.querySelector('#landingImage') || doc.querySelector('#imgTagWrapperId img');
+    if (!img) return;
+    const raw = img.getAttribute('data-a-dynamic-image');
+    if (raw && raw.length < 20000) {
+      const best = Object.entries(JSON.parse(raw)).filter(([, d]) => Array.isArray(d)).sort((a, b) => b[1][0] * b[1][1] - a[1][0] * a[1][1])[0];
+      if (best) found.push(bigger(best[0]));
+    }
+    const hi = img.getAttribute('data-old-hires');
+    if (hi) found.push(hi);
+  }, null);
+  safe('image-scripts', () => {
+    for (const s of doc.querySelectorAll('script:not([src])')) {
+      const t = clip(s.textContent || '', MAX_SCRIPT_READ);
+      if (!t.includes('colorImages')) continue;
+      for (const m of t.matchAll(/"(?:hiRes|large)"\s*:\s*"(https:\/\/m\.media-amazon\.com\/images\/I\/[^"\\]+)"/g)) found.push(m[1]);
+    }
+  }, null);
+  safe('image-thumbs', () => {
+    for (const img of doc.querySelectorAll('#altImages img')) {
+      const src = img.getAttribute('src');
+      if (src) found.push(bigger(src));
+    }
+  }, null);
+  const seen = new Set();
+  const out = [];
+  for (const u of found) {
+    if (!IMAGE_URL_RE.test(u)) continue;
+    const id = imageId(u);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(u);
+    if (out.length >= OCR_CONFIG.maxImages) break;
+  }
+  return out;
+}
 /** Never throws for missing nodes. Returns PageFacts. */
-function readPage(doc, pathname) {
+function readPage(doc, pathname, search) {
   const facts = {
-    asin: asinFromPath(pathname),
+    asin: asinFromUrl('www.amazon.in', pathname || '', search || ''),
     titleText: '',
     bulletTexts: [],
+    claimSources: [],
+    imageUrls: [],
     ingredients: { text: '', source: null, truncated: false },
     nutritionTexts: [],
     meta: {},
@@ -919,22 +1106,157 @@ function readPage(doc, pathname) {
   safe('bullets', () => {
     let items = doc.querySelectorAll('#feature-bullets li');
     if (!items.length) items = doc.querySelectorAll('#featurebullets_feature_div li');
+    if (!items.length) items = doc.querySelectorAll('[data-feature-name="featurebullets"] li');
     facts.bulletTexts = [...items].slice(0, MAX_BULLETS).map((li) => clip(textOf(li, 3000), MAX_BULLET)).filter(Boolean);
   }, null);
   const sectionTexts = [];
+  const sectionByName = {};
   for (const [name, selectors] of SOURCES) {
     const text = safe(name, () => {
       const el = firstElement(doc, selectors);
       return el ? clip(textOf(el, MAX_SECTION_READ * 2), MAX_SECTION_READ) : '';
     }, '');
+    sectionByName[name] = text;
     if (text) sectionTexts.push(text);
     if (facts.ingredients.source) continue;
     const found = safe(name, () => extractIngredients(text), null);
     if (found) facts.ingredients = { text: found.text, source: name, truncated: found.truncated };
   }
+  const rows = safe('details', () => readDetailRows(doc), []);
+  if (!facts.ingredients.source) {
+    const row = rows.find((r) => /^ingredients?$/i.test(r.label));
+    if (row) {
+      const text = clip(row.value, MAX_INGREDIENTS);
+      if (text.length >= 3) facts.ingredients = { text, source: 'product-details', truncated: row.value.length > MAX_INGREDIENTS };
+    }
+  }
   facts.nutritionTexts = [...sectionTexts, ...facts.bulletTexts];
-  facts.meta = safe('meta', () => readMeta(doc), {});
+  facts.meta = metaFromRows(rows);
+  const cs = facts.claimSources;
+  if (facts.titleText) cs.push({ label: 'Title', kind: 'title', text: facts.titleText });
+  if (facts.bulletTexts.length) cs.push({ label: 'Bullets', kind: 'bullets', text: facts.bulletTexts.join('\n') });
+  for (const r of rows) {
+    const hit = CLAIM_LABELS.find(([rx]) => rx.test(r.label));
+    if (hit) cs.push({ label: 'Product details: ' + hit[1], kind: 'details', text: r.value });
+  }
+  const desc = stripNonClaimText(sectionByName['product-description']);
+  if (desc.trim()) cs.push({ label: 'Description', kind: 'description', text: desc });
+  const aplus = stripNonClaimText(sectionByName['aplus-text']);
+  if (aplus.trim()) cs.push({ label: 'A+ content', kind: 'aplus', text: aplus });
+  const imp = importantClaimText(sectionByName['important-information']);
+  if (imp.trim()) cs.push({ label: 'Important information', kind: 'important', text: imp });
+  facts.imageUrls = safe('images', () => readImageUrls(doc), []);
   return facts;
+}
+
+// ---- ocr-text ----
+// Cleans raw OCR text so that the normal ingredients reader can use it. Pure functions.
+const NOT_JOINED = new Set(['and', 'the', 'for', 'with', 'from', 'per', 'may', 'not', 'are', 'but', 'can', 'all', 'use', 'rich', 'complex', 'source', 'vitamin', 'contains']);
+const DIGIT_FIX = { l: '1', I: '1', '|': '1', O: '0', o: '0', S: '5' };
+const SNIPPET_MAX = 400;
+function cleanOcrText(raw) {
+  let t = normalizeText(typeof raw === 'string' ? raw : '');
+  t = t.replace(/(\w)-\n(\w)/g, '$1$2');
+  t = t.replace(/\b([B-HJ-Z]) ([a-z]{3,})\b/g, (m, a, b) => (NOT_JOINED.has(b) ? m : a + b));
+  t = t.replace(/\bINS\s?(\d[\dlIOoS|]{2})\b/g, (m, code) => 'INS' + code.replace(/[lIOoS|]/g, (c) => DIGIT_FIX[c]));
+  const lineLabel = /(^|\n)[ \t]*[lI1|]ngred[il1]ents?[ \t]*[:;.\-\u2013\u2014]?[ \t]*/i;
+  if (lineLabel.test(t)) t = t.replace(lineLabel, '$1Ingredients: ');
+  else t = t.replace(/\b[lI1|]ngred[il1]ents?(?=\s*[:\-\u2013\u2014])/i, 'Ingredients');
+  return t;
+}
+/** { text, truncated, snippet } of the ingredients block in OCR text, or null. */
+function ocrIngredients(raw) {
+  const found = extractIngredients(cleanOcrText(raw));
+  return found ? { text: found.text, truncated: found.truncated, snippet: clip(found.text, SNIPPET_MAX) } : null;
+}
+
+// ---- ingredient-diff ----
+// Word-level comparison of the ingredients text on the page with the ingredients read from the pack image. Pure functions.
+// Matching ignores case, punctuation, percentages, plurals and a few simple synonyms, and allows small spelling errors (OCR noise).
+const MAX_SHOWN = 12;
+const MIN_WORDS_TO_ALERT = 2;
+const SYNONYMS = { pista: 'pistachio', soya: 'soy', cashewnut: 'cashew', gur: 'jaggery', groundnut: 'peanut', capsicum: 'pepper' };
+const FILLER = new Set(['pure', 'dried', 'dry', 'natural', 'added', 'and', 'of', 'the', 'with', 'nut', 'nuts', 'powder', 'flavour', 'flavor', 'edible', 'refined', 'whole', 'fresh', 'organic', 'less', 'than', 'contains', 'per', 'total']);
+const CLAIM_TERM_RE = /sugar|syrup|honey|jaggery|molasses|glucose|fructose|dextrose|maltose|sucrose|treacle|nectar|preservative|sorbate|benzoate|propionate|nitrite|sulphite|sulfite|\bINS\s?2\d\d\b|\bE\s?2\d\d\b/i;
+const MAX_DISTANCE = (len) => (len >= 8 ? 2 : len >= 5 ? 1 : 0);
+function singular(w) {
+  if (w.length > 4 && w.endsWith('ies')) return w.slice(0, -3) + 'y';
+  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+  return w;
+}
+function canon(word) {
+  const w = singular(word);
+  return SYNONYMS[w] || w;
+}
+function wordsOf(shown) {
+  return shown.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w && !/^\d+$/.test(w)).map(canon);
+}
+function terms(text) {
+  const out = [];
+  for (const part of String(text || '').split(/[,;()\[\]]|\.(?=\s|$)/)) {
+    const shown = part.replace(/\s+/g, ' ').trim();
+    const words = wordsOf(shown);
+    if (!words.length || words.join('').length < 2) continue;
+    out.push({ shown, words, key: words.join('') });
+  }
+  return out;
+}
+function distance(a, b) {
+  if (a === b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+function sameWord(a, b) {
+  if (a === b) return true;
+  const allowed = MAX_DISTANCE(Math.min(a.length, b.length));
+  return allowed > 0 && Math.abs(a.length - b.length) <= allowed && distance(a, b) <= allowed;
+}
+const hasWord = (words, w) => words.some((x) => sameWord(x, w));
+const core = (words) => { const c = words.filter((w) => !FILLER.has(w)); return c.length ? c : words; };
+/** Two terms match when their whole text matches, or every main word of one appears in the other. */
+function sameTerm(a, b) {
+  if (a.key === b.key || sameWord(a.key, b.key)) return true;
+  const ca = core(a.words); const cb = core(b.words);
+  return ca.every((w) => hasWord(b.words, w)) || cb.every((w) => hasWord(a.words, w));
+}
+function unmatched(list, other) {
+  const seen = new Set();
+  const out = [];
+  for (const t of list) {
+    if (other.some((o) => sameTerm(t, o)) || seen.has(t.key)) continue;
+    seen.add(t.key);
+    out.push(t);
+  }
+  return out;
+}
+const substantive = (t) => core(t.words).filter((w) => w.length >= 3 && !FILLER.has(w)).length;
+/** { onlyOnPack: string[], onlyOnPage: string[] } (display strings, at most 12 each). */
+function diffIngredients(pageText, packText) {
+  const page = terms(pageText);
+  const pack = terms(packText);
+  return {
+    onlyOnPack: unmatched(pack, page).slice(0, MAX_SHOWN).map((t) => t.shown),
+    onlyOnPage: unmatched(page, pack).slice(0, MAX_SHOWN).map((t) => t.shown)
+  };
+}
+/**
+ * The 'Page and pack differ' decision. differs is true when at least two substantive words are unmatched on one side,
+ * or one claim-relevant term (sugar or syrup alias, honey, jaggery, preservative, INS 200-299) is on one side only.
+ */
+function assessDifference(pageText, packText) {
+  const page = terms(pageText);
+  const pack = terms(packText);
+  const onlyPack = unmatched(pack, page);
+  const onlyPage = unmatched(page, pack);
+  const words = (list) => list.reduce((n, t) => n + substantive(t), 0);
+  const claimTerms = [...onlyPack, ...onlyPage].filter((t) => CLAIM_TERM_RE.test(t.shown)).map((t) => t.shown);
+  const differs = words(onlyPack) >= MIN_WORDS_TO_ALERT || words(onlyPage) >= MIN_WORDS_TO_ALERT || claimTerms.length >= 1;
+  return { differs, claimTerms, onlyOnPack: onlyPack.slice(0, MAX_SHOWN).map((t) => t.shown), onlyOnPage: onlyPage.slice(0, MAX_SHOWN).map((t) => t.shown) };
 }
 
 // ---- evaluate ----
@@ -1044,10 +1366,13 @@ function evaluateLab(c, base) {
 }
 /** Returns Result[]. An empty array means: show nothing. */
 function evaluate(facts) {
-  const claims = detectPageClaims(facts.titleText, facts.bulletTexts).filter((c) => c.claim !== 'no-refined-sugar');
+  const detected = facts.claimSources && facts.claimSources.length ? detectClaimsFromSources(facts.claimSources) : detectPageClaims(facts.titleText, facts.bulletTexts).map((c) => ({ ...c, sources: [c.source === 'title' ? 'Title' : 'Bullets'], confidence: 'stated-on-page' }));
+  const claims = detected.filter((c) => c.claim !== 'no-refined-sugar');
   const results = [];
   for (const c of claims) {
-    const base = { claim: c.claim, claimPhrase: c.phrase, claimSource: c.source, rule: RULES[c.claim], check: INGREDIENT_CLAIMS.has(c.claim) ? 'ingredients' : NUTRITION_CLAIMS.has(c.claim) ? 'nutrition' : 'lab' };
+    const check = INGREDIENT_CLAIMS.has(c.claim) ? 'ingredients' : NUTRITION_CLAIMS.has(c.claim) ? 'nutrition' : 'lab';
+    const viaOcr = c.confidence === 'from-image' || (check === 'ingredients' && facts.ingredients.source === 'ocr');
+    const base = { claim: c.claim, claimPhrase: c.phrase, claimSources: c.sources, confidence: c.confidence, viaOcr, rule: RULES[c.claim], check };
     try {
       let r;
       if (INGREDIENT_CLAIMS.has(c.claim)) r = evaluateTextClaim(c, facts, base);
@@ -1060,9 +1385,16 @@ function evaluate(facts) {
       results.push(cannotCheck(base, 'read-error'));
     }
   }
+  // Never report "no conflict" from OCR text that was read with low confidence.
+  const minConf = OCR_CONFIG.negativeClaimMinConfidence;
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i];
+    if (r.viaOcr && r.tier === 'none' && !(facts.ocrConfidence >= minConf)) results[i] = cannotCheck(r, 'ocr-low-confidence');
+  }
   const claimRank = (r) => CLAIM_ORDER.indexOf(r.claim);
   return results.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || claimRank(a) - claimRank(b));
 }
+
 // ---- highlight ----
 // Matched-word ranges for highlighting. Pure functions.
 
@@ -1135,6 +1467,7 @@ const KNOWN_CLAIMS = ['no-added-sugar', 'no-preservatives', 'high-protein', 'pro
   'gluten-free', 'lactose-free', 'probiotic', 'low-gi', 'omega-3', 'dha', 'cholesterol'];
 const KNOWN_TIERS = ['mismatch', 'note', 'info', 'cannot-check', 'none'];
 const NOTE_MAX = 280;
+const MAX_SOURCES = 6;
 
 function clean(s, n) {
   // eslint-disable-next-line no-control-regex
@@ -1149,13 +1482,15 @@ function originAndPath(url) {
 function makeRecord(state, form, info) {
   const r = state.result;
   return {
-    schema: 1,
+    schema: 2,
     id: globalThis.crypto.randomUUID(),
     ts: new Date().toISOString(),
     asin: clean(state.asin, 10),
     pageUrl: originAndPath(state.pageUrl),
     claim: r.claim,
     claimPhrase: clean(r.claimPhrase, 60),
+    claimSources: (r.claimSources || []).slice(0, MAX_SOURCES).map((s) => clean(s, 40)),
+    viaOcr: Boolean(r.viaOcr),
     tier: r.tier,
     terms: (r.terms || []).slice(0, 10).map((t) => clean(t.text, 60)),
     reason: form.reason,
@@ -1169,19 +1504,21 @@ function makeRecord(state, form, info) {
 
 /** Returns the record coerced to the schema, or null when it cannot be trusted. */
 function validateRecord(obj) {
-  if (!obj || typeof obj !== 'object' || obj.schema !== 1) return null;
+  if (!obj || typeof obj !== 'object' || (obj.schema !== 1 && obj.schema !== 2)) return null;
   if (typeof obj.id !== 'string' || !obj.id) return null;
   if (typeof obj.ts !== 'string' || Number.isNaN(Date.parse(obj.ts))) return null;
   if (!KNOWN_CLAIMS.includes(obj.claim)) return null;
   if (!Object.prototype.hasOwnProperty.call(REASONS, obj.reason)) return null;
   return {
-    schema: 1,
+    schema: 2,
     id: clean(obj.id, 64),
     ts: obj.ts,
     asin: clean(obj.asin, 10),
     pageUrl: clean(obj.pageUrl, 200),
     claim: obj.claim,
     claimPhrase: clean(obj.claimPhrase, 60),
+    claimSources: Array.isArray(obj.claimSources) ? obj.claimSources.slice(0, MAX_SOURCES).map((s) => clean(s, 40)) : [],
+    viaOcr: obj.viaOcr === true,
     tier: KNOWN_TIERS.includes(obj.tier) ? obj.tier : 'none',
     terms: Array.isArray(obj.terms) ? obj.terms.slice(0, 10).map((t) => clean(t, 60)) : [],
     reason: obj.reason,
@@ -1192,6 +1529,7 @@ function validateRecord(obj) {
     rulesCommit: clean(obj.rulesCommit, 40)
   };
 }
+
 
 // ---- feedback ----
 // Content-script side of feedback storage. Only chrome.storage.local is used.
@@ -1217,13 +1555,43 @@ async function saveFeedback(record) {
   }
 }
 
+// ---- ocr-client ----
+// Content-script side of OCR: one port to the service worker per job. Messages carry text only.
+const OCR_PORT = 'claimcheck-ocr';
+/**
+ * handlers: { onProgress({pass,index,total}), onText({pass,index,text}), onFound({index}), onDone({found}), onError(code) }.
+ * Returns { cancel }. Cancel stops the job and calls no handler.
+ */
+function startOcr(urls, handlers, api = globalThis.chrome) {
+  let finished = false;
+  let port = null;
+  const fail = (code) => { if (finished) return; finished = true; handlers.onError(code); };
+  try {
+    port = api.runtime.connect({ name: OCR_PORT });
+  } catch (e) {
+    Promise.resolve().then(() => fail('unavailable'));
+    return { cancel() { finished = true; } };
+  }
+  port.onMessage.addListener((msg) => {
+    if (finished || !msg || typeof msg !== 'object') return;
+    if (msg.type === 'progress') handlers.onProgress({ pass: msg.pass, index: msg.index, total: msg.total });
+    else if (msg.type === 'text' && typeof msg.text === 'string') handlers.onText({ pass: msg.pass, index: msg.index, text: msg.text, confidence: Number(msg.confidence) || 0 });
+    else if (msg.type === 'found') handlers.onFound({ index: msg.index });
+    else if (msg.type === 'done') { finished = true; handlers.onDone({ found: Boolean(msg.found) }); }
+    else if (msg.type === 'error') fail(String(msg.error || 'failed').slice(0, 40));
+  });
+  port.onDisconnect.addListener(() => fail('disconnected'));
+  port.postMessage({ type: 'start', urls });
+  return { cancel() { if (finished) return; finished = true; try { port.disconnect(); } catch (e) { /* already closed */ } } };
+}
+
 // ---- ui ----
 // Shadow DOM UI. Built with createElement and textContent only: page text is never parsed as markup.
 // This module renders what evaluate() decided; it contains no tier logic.
 
 const STRINGS = {
   title: 'ClaimCheck',
-  subtitle: "Reads this page's text on your device. Nothing is sent anywhere.",
+  subtitle: "Reads this page on your device. Nothing is sent anywhere.",
   dismiss: 'Dismiss',
   wrongFlag: 'Wrong flag?',
   save: 'Save',
@@ -1237,14 +1605,36 @@ const STRINGS = {
   checkPhoto: 'Check the pack photo.',
   rdaNote: 'Protein reference: the regulation names no reference person. ICMR-NIN 2020 (0.83 g per kg per day) gives about 46 g for an adult woman and about 54 g for an adult man. ClaimCheck uses 46 g to decide a possible mismatch, which gives the claim the benefit of the doubt, and shows a Borderline note when a product passes at 46 g but fails at 54 g.',
   disclaimer: 'The page text does not show the statement "CONTAINS NATURALLY OCCURRING SUGARS" that Reg 6(1)(b) asks for when sugars are naturally present. It may be on the pack.',
-  footer: 'Text only. Not legal advice.'
+  footer: 'Text only. Not legal advice.',
+  descriptionCaution: 'Descriptions sometimes cover other variants; check the pack.',
+  imageCaution: 'Read from a pack image (OCR); it may contain errors.',
+  reading: 'Reading pack images',
+  refining: 'Refining the read of the ingredients image',
+  quickRead: 'Quick read (lower accuracy)',
+  refinedRead: 'Refined read',
+  ocrLabel: 'Read from pack image (OCR) \u2014 may contain errors',
+  noneFound: 'Could not find an ingredients list in pack images — could not verify',
+  failed: 'Pack images could not be read',
+  autoOff: 'Auto-read pack images is off in options',
+  cancelled: 'Reading pack images was cancelled',
+  readImages: 'Read pack images',
+  reread: 'Re-read',
+  compare: 'Compare with pack',
+  comparing: 'Reading the pack image to compare',
+  differs: 'Differs from pack text read by OCR. OCR may contain errors; check the photo.',
+  sameAsPack: 'No differences found against the pack text read by OCR. OCR may contain errors; check the photo.',
+  onPack: 'On the pack image, not in the page text:',
+  onPage: 'In the page text, not on the pack image:',
+  packDiffer: 'Page and pack ingredients differ (read by OCR — check the photo)',
+  openImage: 'Open the pack image'
 };
 
 const REASON_TEXT = {
   'no-ingredients': 'Cannot check: no ingredients text on this page. The label may be in images. Check the pack photo.',
   'no-nutrition': 'Cannot check: nutrition not on page',
   'nutrition-basis-unclear': 'Cannot check: the value is on the page but not stated per 100 g or per 100 ml',
-  'read-error': 'Cannot check: ClaimCheck could not read this page'
+  'read-error': 'Cannot check: ClaimCheck could not read this page',
+  'ocr-low-confidence': 'Could not verify: the pack image text was read with low confidence. Check the pack photo.'
 };
 const KIND_TEXT = {
   sweetener: 'sweetener',
@@ -1252,7 +1642,7 @@ const KIND_TEXT = {
   debatable: 'debatable (not counted as added sugar)',
   'acidity-regulator': 'acidity regulator in most products'
 };
-const SOURCE_TEXT = { 'important-information': 'Important information', 'product-description': 'Product description', 'aplus-text': 'A+ text' };
+const SOURCE_TEXT = { 'important-information': 'Important information', 'product-description': 'Product description', 'aplus-text': 'A+ text', 'product-details': 'Product details', ocr: 'Pack image (OCR)' };
 const SYMBOL = { mismatch: '!', note: 'i', info: 'i', 'cannot-check': '?', none: '\u2713' };
 const MAX_TERMS_SHOWN = 6;
 const ATTR_OK = /^(class|role|type|aria-[a-z-]+|data-cc-[a-z-]+|tabindex|open|for|id|name|value|maxlength|rows|checked)$/;
@@ -1287,6 +1677,13 @@ summary { cursor: pointer; }
 .form { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .form textarea { width: 100%; font: inherit; }
 .actions { display: flex; gap: 6px; }
+.group { border-top: 1px solid #c4c7c5; padding-top: 6px; margin-top: 6px; }
+.group .block { border-top: 0; padding: 4px 0; }
+.claimhead { font-size: 13px; margin: 0 0 4px; }
+.alert { border: 2px dashed #6a3fa0; background: #f3ecfb; border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.pill[data-cc-differ="1"] { border-style: dashed; border-color: #6a3fa0; }
+.chip { display: inline-block; border: 1px solid #5f6368; border-radius: 999px; padding: 0 8px; margin: 0 4px 2px 0; font-size: 11px; background: #f1f3f4; }
+pre.snip { white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace; background: #f6f6f6; padding: 4px; margin: 4px 0; }
 .foot { border-top: 1px solid #c4c7c5; padding-top: 6px; margin-top: 6px; font-size: 12px; color: #404040; }
 `;
 
@@ -1326,9 +1723,10 @@ function termParts(terms, withKind) {
 
 function resultSentence(r) {
   const q = `label says '${r.claimPhrase}'`;
+  const mm = r.viaOcr ? 'Possible mismatch (from image)' : 'Possible mismatch';
   const disclaimer = r.detail && r.detail.kind === 'disclaimer' ? ' ' + STRINGS.disclaimer : '';
-  if (r.tier === 'mismatch' && r.detail) return [`Possible mismatch: ${q}, page shows ${r.detail.text}. ${STRINGS.checkPhoto}`];
-  if (r.tier === 'mismatch') return [`Possible mismatch: ${q}, ingredients list `, ...termParts(r.terms, false), `. ${STRINGS.checkPhoto}`];
+  if (r.tier === 'mismatch' && r.detail) return [`${mm}: ${q}, page shows ${r.detail.text}. ${STRINGS.checkPhoto}`];
+  if (r.tier === 'mismatch') return [`${mm}: ${q}, ingredients list `, ...termParts(r.terms, false), `. ${STRINGS.checkPhoto}`];
   if (r.tier === 'note' && r.terms.length) return [`Note: ${q}; ingredients also list `, ...termParts(r.terms, true), `.${disclaimer} ${STRINGS.checkPhoto}`];
   if (r.tier === 'note') return [`Note: ${q}.${disclaimer || ' ' + r.detail.text + '.'} ${STRINGS.checkPhoto}`];
   if (r.tier === 'info') return [`Info: ${q}. ${r.terms.map((t) => t.text).join('. ')}.`];
@@ -1415,22 +1813,82 @@ function buildBlock(doc, r, ctx, facts, uid, withRule) {
   return block;
 }
 
-function buildIngredients(doc, facts, results) {
-  const d = el(doc, 'details');
+function button(doc, text, onClick) {
+  const b = el(doc, 'button', { cls: 'btn', text, attrs: { type: 'button' } });
+  b.addEventListener('click', onClick);
+  return b;
+}
+function highlighted(doc, text, terms) {
+  const p = el(doc, 'p', { cls: 'small' });
+  for (const part of highlightParts(text, terms)) {
+    p.appendChild(part.mark ? el(doc, 'mark', { text: part.text }) : doc.createTextNode(part.text));
+  }
+  return p;
+}
+function ocrStatus(doc, d, facts, ctx) {
+  const ocr = ctx.ocr || { phase: 'idle' };
+  const act = ctx.actions || {};
+  if (ocr.phase === 'running') {
+    const where = ocr.index ? ` (image ${ocr.index} of ${ocr.total})` : '';
+    d.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.reading}\u2026${where}`, attrs: { role: 'status' } }));
+    d.appendChild(button(doc, STRINGS.cancel, () => act.cancel && act.cancel()));
+  } else if (ocr.phase === 'none') {
+    d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.noneFound }));
+    d.appendChild(button(doc, STRINGS.reread, () => act.reread && act.reread()));
+  } else if (ocr.phase === 'failed') {
+    d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.failed }));
+    d.appendChild(button(doc, STRINGS.reread, () => act.reread && act.reread()));
+  } else if (ocr.phase === 'off' || ocr.phase === 'cancelled') {
+    d.appendChild(el(doc, 'p', { cls: 'small', text: ocr.phase === 'off' ? STRINGS.autoOff : STRINGS.cancelled }));
+    d.appendChild(button(doc, STRINGS.readImages, () => act.read && act.read()));
+  }
+}
+function compareView(doc, d, facts, ctx) {
+  const cmp = ctx.compare || { phase: 'idle' };
+  const act = ctx.actions || {};
+  if (cmp.phase === 'idle') {
+    d.appendChild(button(doc, STRINGS.compare, () => act.compare && act.compare()));
+  } else if (cmp.phase === 'running') {
+    d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.comparing + '\u2026', attrs: { role: 'status' } }));
+    d.appendChild(button(doc, STRINGS.cancel, () => act.cancel && act.cancel()));
+  } else if (cmp.phase === 'done') {
+    const diff = cmp.diff || { onlyOnPack: [], onlyOnPage: [] };
+    const none = !diff.onlyOnPack.length && !diff.onlyOnPage.length;
+    d.appendChild(el(doc, 'p', { cls: 'small', text: none ? STRINGS.sameAsPack : STRINGS.differs }));
+    if (cmp.imageIndex && act.openImage) d.appendChild(button(doc, STRINGS.openImage, () => act.openImage(cmp.imageIndex)));
+    if (diff.onlyOnPack.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
+    if (diff.onlyOnPage.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
+    if (cmp.imageIndex) d.appendChild(el(doc, 'p', { cls: 'small', text: `Pack text read from gallery image ${cmp.imageIndex}.` }));
+    if (cmp.snippet) d.appendChild(el(doc, 'pre', { cls: 'snip', text: cmp.snippet }));
+  } else {
+    d.appendChild(el(doc, 'p', { cls: 'small', text: cmp.phase === 'none' ? STRINGS.noneFound : STRINGS.failed }));
+    d.appendChild(button(doc, STRINGS.compare, () => act.compare && act.compare()));
+  }
+}
+function buildIngredients(doc, facts, results, ctx) {
   const src = facts.ingredients.source;
+  const ocr = ctx.ocr || { phase: 'idle' };
+  const d = el(doc, 'details', { attrs: !src || src === 'ocr' || (ctx.compare && ctx.compare.phase !== 'idle') ? { open: '' } : {} });
+  const terms = [];
+  for (const r of results) for (const t of r.terms || []) { const w = t.mark || (r.tier === 'info' ? '' : t.text); if (w) terms.push(w); }
   if (!src) {
     d.appendChild(el(doc, 'summary', { text: 'Ingredients text read from this page' }));
     d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.noIngredients }));
+    ocrStatus(doc, d, facts, ctx);
+  } else if (src === 'ocr') {
+    d.appendChild(el(doc, 'summary', { text: 'Ingredients read from the pack image' }));
+    d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.ocrLabel + (ocr.imageIndex ? ` (gallery image ${ocr.imageIndex})` : '') }));
+    const tag = ocr.refined ? STRINGS.refinedRead : STRINGS.quickRead;
+    d.appendChild(el(doc, 'p', { cls: 'small', text: tag + (ocr.phase === 'running' && !ocr.refined ? '. ' + STRINGS.refining + '\u2026' : ''), attrs: { role: 'status' } }));
+    d.appendChild(highlighted(doc, facts.ingredients.text, terms));
+    if (facts.ingredients.snippet) d.appendChild(el(doc, 'pre', { cls: 'snip', text: facts.ingredients.snippet }));
+    if (ocr.phase === 'running') d.appendChild(button(doc, STRINGS.cancel, () => ctx.actions && ctx.actions.cancel && ctx.actions.cancel()));
+    else d.appendChild(button(doc, STRINGS.reread, () => ctx.actions && ctx.actions.reread && ctx.actions.reread()));
   } else {
     d.appendChild(el(doc, 'summary', { text: `Ingredients text read from this page (source: ${SOURCE_TEXT[src]})` }));
-    const terms = [];
-    for (const r of results) for (const t of r.terms || []) { const w = t.mark || (r.tier === 'info' ? '' : t.text); if (w) terms.push(w); }
-    const p = el(doc, 'p', { cls: 'small' });
-    for (const part of highlightParts(facts.ingredients.text, terms)) {
-      p.appendChild(part.mark ? el(doc, 'mark', { text: part.text }) : doc.createTextNode(part.text));
-    }
-    d.appendChild(p);
+    d.appendChild(highlighted(doc, facts.ingredients.text, terms));
     if (facts.ingredients.truncated) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.shortened }));
+    if (facts.imageUrls && facts.imageUrls.length && ctx.actions && ctx.actions.compare) compareView(doc, d, facts, ctx);
   }
   const m = facts.meta || {};
   const bits = [];
@@ -1439,7 +1897,26 @@ function buildIngredients(doc, facts, results) {
   if (bits.length) d.appendChild(el(doc, 'p', { cls: 'small', text: bits.join(', ') }));
   return d;
 }
-
+function groupByClaim(results) {
+  const map = new Map();
+  for (const r of results) {
+    if (!map.has(r.claim)) map.set(r.claim, []);
+    map.get(r.claim).push(r);
+  }
+  return [...map.values()];
+}
+function buildGroup(doc, group, ctx, facts, uidBase) {
+  const first = group[0];
+  const g = el(doc, 'div', { cls: 'group' });
+  g.appendChild(el(doc, 'h3', { cls: 'claimhead', text: `Claim: '${first.claimPhrase}'` }));
+  const chips = el(doc, 'div');
+  for (const label of first.claimSources || []) chips.appendChild(el(doc, 'span', { cls: 'chip', text: label }));
+  g.appendChild(chips);
+  if (first.confidence === 'stated-in-description') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.descriptionCaution }));
+  if (first.confidence === 'from-image') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.imageCaution }));
+  group.forEach((r, i) => g.appendChild(buildBlock(doc, r, ctx, facts, uidBase + i, i === 0)));
+  return g;
+}
 function applyStyles(doc, shadow) {
   const win = doc.defaultView || globalThis;
   try {
@@ -1453,9 +1930,61 @@ function applyStyles(doc, shadow) {
   shadow.appendChild(el(doc, 'style', { text: CSS }));
 }
 
-/** ctx = { info: {version, rulesCommit}, pageUrl, save? }. Returns the host element (already attached). */
+const differAlert = (ctx) => Boolean(ctx.compare && ctx.compare.alert);
+function buildWrap(doc, results, facts, ctx, host, shadow, open) {
+  const wrap = el(doc, 'div', { cls: 'wrap' });
+  const panel = el(doc, 'div', { cls: 'panel', attrs: { role: 'region', 'aria-label': 'ClaimCheck results' } });
+  panel.hidden = !open;
+  const top = ['mismatch', 'note', 'info', 'cannot-check', 'none'].find((t) => results.some((r) => r.tier === t));
+  const pill = el(doc, 'button', { cls: 'pill', text: pillText(results) + (differAlert(ctx) ? ' · page and pack differ' : ''), attrs: { type: 'button', 'aria-expanded': String(Boolean(open)), 'data-cc-top': top, ...(differAlert(ctx) ? { 'data-cc-differ': '1' } : {}) } });
+  pill.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    pill.setAttribute('aria-expanded', String(!panel.hidden));
+  });
+  const dismiss = el(doc, 'button', { cls: 'btn', text: STRINGS.dismiss, attrs: { type: 'button' } });
+  dismiss.addEventListener('click', () => host.remove());
+  panel.appendChild(el(doc, 'div', { cls: 'head', children: [el(doc, 'h2', { text: STRINGS.title }), dismiss] }));
+  panel.appendChild(el(doc, 'p', { cls: 'sub', text: STRINGS.subtitle }));
+  if (differAlert(ctx)) {
+    const diff = ctx.compare.diff;
+    const alert = el(doc, 'div', { cls: 'alert', attrs: { role: 'status' } });
+    alert.appendChild(el(doc, 'p', { cls: 'msg', text: STRINGS.packDiffer }));
+    if (diff.onlyOnPack.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
+    if (diff.onlyOnPage.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
+    if (ctx.compare.imageIndex) {
+      alert.appendChild(el(doc, 'p', { cls: 'small', text: `Pack text read from gallery image ${ctx.compare.imageIndex}.` }));
+      if (ctx.actions && ctx.actions.openImage) alert.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(ctx.compare.imageIndex)));
+    }
+    panel.appendChild(alert);
+  }
+  let uid = 0;
+  for (const group of groupByClaim(results)) {
+    panel.appendChild(buildGroup(doc, group, ctx, facts, uid));
+    uid += group.length;
+  }
+  panel.appendChild(buildIngredients(doc, facts, results, ctx));
+  const commit = String((ctx.info && ctx.info.rulesCommit) || '').slice(0, 7);
+  panel.appendChild(el(doc, 'p', { cls: 'foot', text: `${STRINGS.footer} Rules: off-claims ${commit}.` }));
+  wrap.appendChild(panel);
+  wrap.appendChild(pill);
+  return wrap;
+}
+/**
+ * ctx = { info: {version, rulesCommit}, pageUrl, save?, ocr?, compare?, actions? }.
+ * When a host already exists its contents are replaced in place (no new node, no flicker, panel state kept).
+ * Returns the host element (attached).
+ */
 function renderBadge(doc, results, facts, ctx) {
-  for (const old of doc.querySelectorAll('[data-claimcheck="host"]')) old.remove();
+  const hosts = [...doc.querySelectorAll('[data-claimcheck="host"]')];
+  const existing = hosts.find((h) => h.shadowRoot && h.shadowRoot.querySelector('.wrap'));
+  for (const h of hosts) if (h !== existing) h.remove();
+  if (existing) {
+    const shadow = existing.shadowRoot;
+    const old = shadow.querySelector('.wrap');
+    const open = !shadow.querySelector('.panel').hidden;
+    old.replaceWith(buildWrap(doc, results, facts, ctx, existing, shadow, open));
+    return existing;
+  }
   const host = doc.createElement('div');
   host.setAttribute('data-claimcheck', 'host');
   // `all: initial` must come first so it does not reset the position properties after it.
@@ -1464,86 +1993,264 @@ function renderBadge(doc, results, facts, ctx) {
   }
   const shadow = host.attachShadow({ mode: 'open' });
   applyStyles(doc, shadow);
-
-  const wrap = el(doc, 'div', { cls: 'wrap' });
-  const panel = el(doc, 'div', { cls: 'panel', attrs: { role: 'region', 'aria-label': 'ClaimCheck results' } });
-  panel.hidden = true;
-  const top = ['mismatch', 'note', 'info', 'cannot-check', 'none'].find((t) => results.some((r) => r.tier === t));
-  const pill = el(doc, 'button', { cls: 'pill', text: pillText(results), attrs: { type: 'button', 'aria-expanded': 'false', 'data-cc-top': top } });
-  const setOpen = (open) => { panel.hidden = !open; pill.setAttribute('aria-expanded', String(open)); };
-  pill.addEventListener('click', () => setOpen(panel.hidden));
-  shadow.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) { setOpen(false); pill.focus(); } });
-
-  const dismiss = el(doc, 'button', { cls: 'btn', text: STRINGS.dismiss, attrs: { type: 'button' } });
-  dismiss.addEventListener('click', () => host.remove());
-  panel.appendChild(el(doc, 'div', { cls: 'head', children: [el(doc, 'h2', { text: STRINGS.title }), dismiss] }));
-  panel.appendChild(el(doc, 'p', { cls: 'sub', text: STRINGS.subtitle }));
-  const ruled = new Set();
-  results.forEach((r, i) => {
-    const withRule = !ruled.has(r.claim);
-    ruled.add(r.claim);
-    panel.appendChild(buildBlock(doc, r, ctx, facts, i, withRule));
+  shadow.addEventListener('keydown', (e) => {
+    const panel = shadow.querySelector('.panel');
+    if (e.key === 'Escape' && panel && !panel.hidden) {
+      panel.hidden = true;
+      const pill = shadow.querySelector('.pill');
+      pill.setAttribute('aria-expanded', 'false');
+      pill.focus();
+    }
   });
-  panel.appendChild(buildIngredients(doc, facts, results));
-  const commit = String((ctx.info && ctx.info.rulesCommit) || '').slice(0, 7);
-  panel.appendChild(el(doc, 'p', { cls: 'foot', text: `${STRINGS.footer} Rules: off-claims ${commit}.` }));
-
-  wrap.appendChild(panel);
-  wrap.appendChild(pill);
-  shadow.appendChild(wrap);
+  shadow.appendChild(buildWrap(doc, results, facts, ctx, host, shadow, false));
   doc.body.appendChild(host);
   return host;
 }
 
 // ---- content ----
-// Entry point of the content script. Runs once per page load on Amazon.in product pages.
-
-const PRODUCT_PATH_RE = /^\/(?:[^/]+\/)?(?:dp|gp\/product)\/([A-Z0-9]{10})(?:[/?]|$)/;
-const BLOCKED_SEGMENTS = new Set(['cart', 'checkout', 'buy', 'signin', 'your-account', 'css', 'ap']);
+// Entry point of the content script. Runs on Amazon.in product pages and again when the ASIN changes without a reload.
 const RETRY_DELAYS_MS = [1000, 2500, 5000];
-
-let started = false;
-
-/** Second check after the manifest match patterns: product pages only. */
-function isProductPage(hostname, pathname) {
-  if (hostname !== 'www.amazon.in') return false;
-  if (!PRODUCT_PATH_RE.test(pathname)) return false;
-  return !pathname.split('/').some((seg) => BLOCKED_SEGMENTS.has(seg));
+const NAV_DEBOUNCE_MS = 400;
+const NAV_POLL_MS = 1000;
+const MAX_CACHE_ENTRIES = 200;
+const DAY_MS = 86400000;
+const CACHE_PREFIX = 'ocr:';
+const OCR_SOURCE_LABEL = 'Pack image (OCR)';
+const run = { info: null, asin: null, gen: 0, timers: [], job: null, facts: null, results: [], watching: false, navTimer: null, view: null };
+function freshView() { return { ocr: { phase: 'idle' }, compare: { phase: 'idle' } }; }
+const localArea = () => { const c = globalThis.chrome; return c && c.storage && c.storage.local ? c.storage.local : null; };
+const currentAsin = () => asinFromUrl(location.hostname, location.pathname, location.search);
+function later(fn, ms) { run.timers.push(setTimeout(fn, ms)); }
+function stopJob() {
+  if (run.job) { run.job.cancel(); run.job = null; }
 }
-
-function runOnce(info, attemptNo) {
+function removeHosts() {
+  for (const h of document.querySelectorAll('[data-claimcheck="host"]')) h.remove();
+}
+function draw() {
+  if (!run.facts) return;
+  try {
+    renderBadge(document, run.results, run.facts, { info: run.info, pageUrl: location.href, ocr: run.view.ocr, compare: run.view.compare, actions: run.actions });
+  } catch (e) {
+    console.debug('[ClaimCheck] render failed', e && e.name);
+  }
+}
+async function autoReadOn() {
+  const a = localArea();
+  if (!a) return true;
+  try { return ((await a.get('settings')).settings || {}).autoRead !== false; } catch (e) { return true; }
+}
+async function autoCompareOn() {
+  const a = localArea();
+  if (!a) return false;
+  try { return ((await a.get('settings')).settings || {}).autoCompare === true; } catch (e) { return false; }
+}
+async function readCache(asin) {
+  const a = localArea();
+  if (!a || !asin) return null;
+  try {
+    const entry = (await a.get(CACHE_PREFIX + asin))[CACHE_PREFIX + asin];
+    if (!entry || typeof entry.ts !== 'number') return null;
+    const ttl = (entry.found ? OCR_CONFIG.cacheTtlDays : OCR_CONFIG.negativeCacheTtlDays) * DAY_MS;
+    return Date.now() - entry.ts <= ttl ? entry : null;
+  } catch (e) { return null; }
+}
+async function writeCache(asin, entry) {
+  const a = localArea();
+  if (!a || !asin) return;
+  try {
+    await a.set({ [CACHE_PREFIX + asin]: { ts: Date.now(), ...entry } });
+    const all = await a.get(null);
+    const keys = Object.keys(all || {}).filter((k) => k.startsWith(CACHE_PREFIX)).sort((x, y) => all[y].ts - all[x].ts);
+    if (keys.length > MAX_CACHE_ENTRIES) await a.remove(keys.slice(MAX_CACHE_ENTRIES));
+  } catch (e) { console.debug('[ClaimCheck] cache not written'); }
+}
+async function dropCache(asin) {
+  const a = localArea();
+  if (!a || !asin) return;
+  try { await a.remove(CACHE_PREFIX + asin); } catch (e) { /* nothing to drop */ }
+}
+/** Shows ingredients read from the image: updates facts, re-runs the rules and redraws in place. */
+function presentIngredients(best, rawText, refined, running, imageIndex, confidence) {
+  const f = run.facts;
+  f.ingredients = { text: best.text, source: 'ocr', truncated: best.truncated, snippet: best.snippet };
+  f.viaOcr = true;
+  f.ocrConfidence = confidence;
+  f.claimSources = f.claimSources.filter((s) => s.kind !== 'ocr');
+  const claimText = stripNonClaimText(cleanOcrText(rawText || ''));
+  if (claimText.trim()) f.claimSources.push({ label: OCR_SOURCE_LABEL, kind: 'ocr', text: claimText });
+  run.results = evaluate(f);
+  run.view.ocr = { ...run.view.ocr, phase: running ? 'running' : 'done', refined, imageIndex };
+  draw();
+}
+function presentCompare(best, refined, running, imageIndex, confidence) {
+  const diff = assessDifference(run.facts.ingredients.text, best.text);
+  // The alert needs a refined read, or a quick read that was confident enough.
+  const reliable = refined || confidence >= OCR_CONFIG.negativeClaimMinConfidence;
+  run.view.compare = { phase: running ? 'running' : 'done', diff, alert: diff.differs && reliable, snippet: best.snippet, refined, imageIndex };
+  draw();
+}
+/** mode: 'ingredients' (fill in missing page text) or 'compare' (leave rule results on the page text). */
+function runOcr(gen, mode) {
+  stopJob();
+  const f = run.facts;
+  const key = mode === 'compare' ? 'compare' : 'ocr';
+  run.view[key] = { phase: 'running', index: 0, total: f.imageUrls.length };
+  draw();
+  const texts = {};
+  let foundIndex = 0;
+  let quick = null;
+  const live = () => gen === run.gen;
+  const show = (best, raw, refined, running, conf) => (mode === 'compare' ? presentCompare(best, refined, running, foundIndex, conf) : presentIngredients(best, raw, refined, running, foundIndex, conf));
+  run.job = startOcr(f.imageUrls, {
+    onProgress: (p) => {
+      if (!live()) return;
+      run.view[key] = { ...run.view[key], phase: 'running', pass: p.pass, index: p.index, total: p.total };
+      draw();
+    },
+    onText: (t) => {
+      if (!live()) return;
+      texts[t.index] = texts[t.index] || {};
+      texts[t.index]['p' + t.pass] = t.text;
+      texts[t.index]['c' + t.pass] = t.confidence;
+    },
+    onFound: (m) => {
+      if (!live()) return;
+      foundIndex = m.index;
+      quick = ocrIngredients((texts[m.index] || {}).p1 || '');
+      if (quick) show(quick, texts[m.index].p1, false, true, texts[m.index].c1);
+    },
+    onDone: async (d) => {
+      if (!live()) return;
+      run.job = null;
+      const t = texts[foundIndex] || {};
+      const refined = d.found && t.p2 ? ocrIngredients(t.p2) : null;
+      const best = refined || quick;
+      if (!d.found || !best) {
+        run.view[key] = { phase: 'none' };
+        draw();
+        await writeCache(f.asin, { found: false });
+        return;
+      }
+      // A confident pass-1 read needs no second pass, so it counts as the settled read.
+      const settled = Boolean(refined) || t.c1 >= OCR_CONFIG.pass2.onlyBelowConfidence;
+      show(best, refined ? t.p2 : t.p1, settled, false, refined ? t.c2 : t.c1);
+      await writeCache(f.asin, { found: true, text: best.text, snippet: best.snippet, truncated: best.truncated, imageIndex: foundIndex, refined: settled, raw: (refined ? t.p2 : t.p1).slice(0, 4000), confidence: refined ? t.c2 : t.c1 });
+    },
+    onError: () => {
+      if (!live()) return;
+      run.job = null;
+      const had = run.view[key] && (run.facts.ingredients.source === 'ocr' || key === 'compare' && run.view.compare.diff);
+      run.view[key] = had ? { ...run.view[key], phase: 'done' } : { phase: 'failed' };
+      draw();
+    }
+  });
+}
+function applyCache(entry, mode) {
+  const key = mode === 'compare' ? 'compare' : 'ocr';
+  if (!entry.found) { run.view[key] = { phase: 'none' }; draw(); return; }
+  const best = { text: entry.text, snippet: entry.snippet, truncated: Boolean(entry.truncated) };
+  if (mode === 'compare') presentCompare(best, Boolean(entry.refined), false, entry.imageIndex, entry.confidence);
+  else presentIngredients(best, entry.raw, Boolean(entry.refined), false, entry.imageIndex, entry.confidence);
+}
+// A claim exists whenever this runs. Without page ingredients the pack read fills them in. With them, the compare runs only by click, or by itself when Auto-compare is on (off by default).
+async function maybeAutoOcr(gen) {
+  const f = run.facts;
+  if (!f.imageUrls.length) return;
+  const mode = f.ingredients.source ? 'compare' : 'ingredients';
+  const cached = await readCache(f.asin);
+  if (gen !== run.gen) return;
+  if (cached) { applyCache(cached, mode); return; }
+  const auto = await autoReadOn();
+  if (gen !== run.gen) return;
+  if (mode === 'compare' && !(await autoCompareOn())) return;
+  if (gen !== run.gen) return;
+  if (!auto) { if (mode === 'ingredients') { run.view.ocr = { phase: 'off' }; draw(); } return; }
+  runOcr(gen, mode);
+}
+run.actions = {
+  openImage(index) {
+    const u = run.facts && run.facts.imageUrls[index - 1];
+    if (isAllowedImageUrl(u)) window.open(u, '_blank', 'noopener,noreferrer');
+  },
+  read() { runOcr(run.gen, 'ingredients'); },
+  async reread() {
+    const gen = run.gen;
+    await dropCache(run.facts.asin);
+    if (gen === run.gen) runOcr(gen, run.view.compare.phase === 'idle' || !run.view.compare.diff ? 'ingredients' : 'compare');
+  },
+  cancel() {
+    stopJob();
+    const had = run.facts && run.facts.ingredients.source === 'ocr';
+    run.view.ocr = had ? { ...run.view.ocr, phase: 'done' } : { phase: 'cancelled' };
+    run.view.compare = run.view.compare.diff ? { ...run.view.compare, phase: 'done' } : { phase: 'idle' };
+    draw();
+  },
+  async compare() {
+    const gen = run.gen;
+    const cached = await readCache(run.facts.asin);
+    if (gen !== run.gen) return;
+    if (cached) applyCache(cached, 'compare'); else runOcr(gen, 'compare');
+  }
+};
+function runOnce(gen, attemptNo) {
+  if (gen !== run.gen) return;
   let facts;
   let results;
   try {
-    facts = readPage(document, location.pathname);
+    facts = readPage(document, location.pathname, location.search);
     results = evaluate(facts);
   } catch (e) {
     console.debug('[ClaimCheck] read failed', e && e.name);
     return;
   }
   if (results.length) {
-    try {
-      renderBadge(document, results, facts, { info, pageUrl: location.href });
-    } catch (e) {
-      console.debug('[ClaimCheck] render failed', e && e.name);
-    }
+    run.facts = facts;
+    run.results = results;
+    run.view = freshView();
+    draw();
+    maybeAutoOcr(gen);
     return;
   }
   const incomplete = !facts.hasTitle || !facts.ingredients.source;
-  if (incomplete && attemptNo < RETRY_DELAYS_MS.length) {
-    setTimeout(() => runOnce(info, attemptNo + 1), RETRY_DELAYS_MS[attemptNo]);
-  }
+  if (incomplete && attemptNo < RETRY_DELAYS_MS.length) later(() => runOnce(gen, attemptNo + 1), RETRY_DELAYS_MS[attemptNo]);
 }
-
+/** Starts a fresh run for an ASIN (or clears everything when the page is no longer a product page). */
+function begin(asin) {
+  run.gen += 1;
+  for (const t of run.timers) clearTimeout(t);
+  run.timers = [];
+  stopJob();
+  run.asin = asin;
+  run.facts = null;
+  run.results = [];
+  run.view = freshView();
+  if (!asin) { removeHosts(); return; }
+  const gen = run.gen;
+  if (!document.body) { later(() => runOnce(gen, 0), 500); return; }
+  runOnce(gen, 0);
+}
+function onUrlChange() {
+  const asin = currentAsin();
+  if (asin === run.asin) return;
+  removeHosts();
+  begin(asin);
+}
+function watchNavigation() {
+  if (run.watching) return;
+  run.watching = true;
+  const kick = () => { clearTimeout(run.navTimer); run.navTimer = setTimeout(onUrlChange, NAV_DEBOUNCE_MS); };
+  window.addEventListener('popstate', kick);
+  window.addEventListener('hashchange', kick);
+  if (window.navigation && typeof window.navigation.addEventListener === 'function') window.navigation.addEventListener('currententrychange', kick);
+  setInterval(() => { if (currentAsin() !== run.asin) kick(); }, NAV_POLL_MS);
+}
 function main(info) {
-  if (started) return;
-  if (!isProductPage(location.hostname, location.pathname)) return;
-  started = true;
-  if (!document.body) {
-    setTimeout(() => runOnce(info, 0), 500);
-    return;
-  }
-  runOnce(info, 0);
+  run.info = info;
+  const asin = currentAsin();
+  if (!asin) return;
+  watchNavigation();
+  begin(asin);
 }
 
 main(BUILD_INFO);

@@ -36,7 +36,8 @@ export async function launchWithExtension(channel) {
   const reasons = [];
   for (const method of ['cdp-loadUnpacked', 'load-extension-flag']) {
     const dir = mkdtempSync(join(tmpBase, 'profile-'));
-    const args = ['--headless=new'];
+    // Safety net: the image server name never resolves, so a request that escapes interception fails instead of reaching Amazon.
+    const args = ['--headless=new', '--host-resolver-rules=MAP m.media-amazon.com ~NOTFOUND'];
     if (method === 'cdp-loadUnpacked') args.push('--enable-unsafe-extension-debugging');
     else args.push(`--disable-extensions-except=${EXT_PATH}`, `--load-extension=${EXT_PATH}`, '--disable-features=DisableLoadExtensionCommandLineSwitch');
     let ctx;

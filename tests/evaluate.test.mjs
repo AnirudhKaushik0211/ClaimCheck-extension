@@ -221,7 +221,7 @@ test('Reg 6(1)(b): naturally sugary ingredients without the disclaimer give a No
 });
 test('claims found in a bullet are evaluated like title claims', () => {
   const r = evaluate(page('Muesli', { bullets: ['Fat free'], nutrition: ['Fat 2 g per 100 g'] }));
-  assert.deepEqual([r[0].claim, r[0].claimSource, r[0].tier], ['fat-free', 'bullet 1', 'mismatch']);
+  assert.deepEqual([r[0].claim, r[0].claimSources, r[0].tier], ['fat-free', ['Bullets'], 'mismatch']);
 });
 test('"no refined sugar" alone yields nothing', () => {
   const r = evaluate({ asin: 'X', titleText: 'Bites No Refined Sugar', bulletTexts: ['no refined sugar'], ingredients: { text: 'Date paste, jaggery', source: 'important-information' }, nutritionTexts: [], meta: {} });

@@ -6,7 +6,7 @@ import { saveFeedback } from './feedback.mjs';
 
 export const STRINGS = {
   title: 'ClaimCheck',
-  subtitle: "Reads this page's text on your device. Nothing is sent anywhere.",
+  subtitle: "Reads this page on your device. Nothing is sent anywhere.",
   dismiss: 'Dismiss',
   wrongFlag: 'Wrong flag?',
   save: 'Save',
@@ -20,14 +20,36 @@ export const STRINGS = {
   checkPhoto: 'Check the pack photo.',
   rdaNote: 'Protein reference: the regulation names no reference person. ICMR-NIN 2020 (0.83 g per kg per day) gives about 46 g for an adult woman and about 54 g for an adult man. ClaimCheck uses 46 g to decide a possible mismatch, which gives the claim the benefit of the doubt, and shows a Borderline note when a product passes at 46 g but fails at 54 g.',
   disclaimer: 'The page text does not show the statement "CONTAINS NATURALLY OCCURRING SUGARS" that Reg 6(1)(b) asks for when sugars are naturally present. It may be on the pack.',
-  footer: 'Text only. Not legal advice.'
+  footer: 'Text only. Not legal advice.',
+  descriptionCaution: 'Descriptions sometimes cover other variants; check the pack.',
+  imageCaution: 'Read from a pack image (OCR); it may contain errors.',
+  reading: 'Reading pack images',
+  refining: 'Refining the read of the ingredients image',
+  quickRead: 'Quick read (lower accuracy)',
+  refinedRead: 'Refined read',
+  ocrLabel: 'Read from pack image (OCR) \u2014 may contain errors',
+  noneFound: 'Could not find an ingredients list in pack images — could not verify',
+  failed: 'Pack images could not be read',
+  autoOff: 'Auto-read pack images is off in options',
+  cancelled: 'Reading pack images was cancelled',
+  readImages: 'Read pack images',
+  reread: 'Re-read',
+  compare: 'Compare with pack',
+  comparing: 'Reading the pack image to compare',
+  differs: 'Differs from pack text read by OCR. OCR may contain errors; check the photo.',
+  sameAsPack: 'No differences found against the pack text read by OCR. OCR may contain errors; check the photo.',
+  onPack: 'On the pack image, not in the page text:',
+  onPage: 'In the page text, not on the pack image:',
+  packDiffer: 'Page and pack ingredients differ (read by OCR — check the photo)',
+  openImage: 'Open the pack image'
 };
 
 const REASON_TEXT = {
   'no-ingredients': 'Cannot check: no ingredients text on this page. The label may be in images. Check the pack photo.',
   'no-nutrition': 'Cannot check: nutrition not on page',
   'nutrition-basis-unclear': 'Cannot check: the value is on the page but not stated per 100 g or per 100 ml',
-  'read-error': 'Cannot check: ClaimCheck could not read this page'
+  'read-error': 'Cannot check: ClaimCheck could not read this page',
+  'ocr-low-confidence': 'Could not verify: the pack image text was read with low confidence. Check the pack photo.'
 };
 const KIND_TEXT = {
   sweetener: 'sweetener',
@@ -35,7 +57,7 @@ const KIND_TEXT = {
   debatable: 'debatable (not counted as added sugar)',
   'acidity-regulator': 'acidity regulator in most products'
 };
-const SOURCE_TEXT = { 'important-information': 'Important information', 'product-description': 'Product description', 'aplus-text': 'A+ text' };
+const SOURCE_TEXT = { 'important-information': 'Important information', 'product-description': 'Product description', 'aplus-text': 'A+ text', 'product-details': 'Product details', ocr: 'Pack image (OCR)' };
 const SYMBOL = { mismatch: '!', note: 'i', info: 'i', 'cannot-check': '?', none: '\u2713' };
 const MAX_TERMS_SHOWN = 6;
 const ATTR_OK = /^(class|role|type|aria-[a-z-]+|data-cc-[a-z-]+|tabindex|open|for|id|name|value|maxlength|rows|checked)$/;
@@ -70,6 +92,13 @@ summary { cursor: pointer; }
 .form { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .form textarea { width: 100%; font: inherit; }
 .actions { display: flex; gap: 6px; }
+.group { border-top: 1px solid #c4c7c5; padding-top: 6px; margin-top: 6px; }
+.group .block { border-top: 0; padding: 4px 0; }
+.claimhead { font-size: 13px; margin: 0 0 4px; }
+.alert { border: 2px dashed #6a3fa0; background: #f3ecfb; border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.pill[data-cc-differ="1"] { border-style: dashed; border-color: #6a3fa0; }
+.chip { display: inline-block; border: 1px solid #5f6368; border-radius: 999px; padding: 0 8px; margin: 0 4px 2px 0; font-size: 11px; background: #f1f3f4; }
+pre.snip { white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace; background: #f6f6f6; padding: 4px; margin: 4px 0; }
 .foot { border-top: 1px solid #c4c7c5; padding-top: 6px; margin-top: 6px; font-size: 12px; color: #404040; }
 `;
 
@@ -109,9 +138,10 @@ function termParts(terms, withKind) {
 
 export function resultSentence(r) {
   const q = `label says '${r.claimPhrase}'`;
+  const mm = r.viaOcr ? 'Possible mismatch (from image)' : 'Possible mismatch';
   const disclaimer = r.detail && r.detail.kind === 'disclaimer' ? ' ' + STRINGS.disclaimer : '';
-  if (r.tier === 'mismatch' && r.detail) return [`Possible mismatch: ${q}, page shows ${r.detail.text}. ${STRINGS.checkPhoto}`];
-  if (r.tier === 'mismatch') return [`Possible mismatch: ${q}, ingredients list `, ...termParts(r.terms, false), `. ${STRINGS.checkPhoto}`];
+  if (r.tier === 'mismatch' && r.detail) return [`${mm}: ${q}, page shows ${r.detail.text}. ${STRINGS.checkPhoto}`];
+  if (r.tier === 'mismatch') return [`${mm}: ${q}, ingredients list `, ...termParts(r.terms, false), `. ${STRINGS.checkPhoto}`];
   if (r.tier === 'note' && r.terms.length) return [`Note: ${q}; ingredients also list `, ...termParts(r.terms, true), `.${disclaimer} ${STRINGS.checkPhoto}`];
   if (r.tier === 'note') return [`Note: ${q}.${disclaimer || ' ' + r.detail.text + '.'} ${STRINGS.checkPhoto}`];
   if (r.tier === 'info') return [`Info: ${q}. ${r.terms.map((t) => t.text).join('. ')}.`];
@@ -198,22 +228,82 @@ function buildBlock(doc, r, ctx, facts, uid, withRule) {
   return block;
 }
 
-function buildIngredients(doc, facts, results) {
-  const d = el(doc, 'details');
+function button(doc, text, onClick) {
+  const b = el(doc, 'button', { cls: 'btn', text, attrs: { type: 'button' } });
+  b.addEventListener('click', onClick);
+  return b;
+}
+function highlighted(doc, text, terms) {
+  const p = el(doc, 'p', { cls: 'small' });
+  for (const part of highlightParts(text, terms)) {
+    p.appendChild(part.mark ? el(doc, 'mark', { text: part.text }) : doc.createTextNode(part.text));
+  }
+  return p;
+}
+function ocrStatus(doc, d, facts, ctx) {
+  const ocr = ctx.ocr || { phase: 'idle' };
+  const act = ctx.actions || {};
+  if (ocr.phase === 'running') {
+    const where = ocr.index ? ` (image ${ocr.index} of ${ocr.total})` : '';
+    d.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.reading}\u2026${where}`, attrs: { role: 'status' } }));
+    d.appendChild(button(doc, STRINGS.cancel, () => act.cancel && act.cancel()));
+  } else if (ocr.phase === 'none') {
+    d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.noneFound }));
+    d.appendChild(button(doc, STRINGS.reread, () => act.reread && act.reread()));
+  } else if (ocr.phase === 'failed') {
+    d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.failed }));
+    d.appendChild(button(doc, STRINGS.reread, () => act.reread && act.reread()));
+  } else if (ocr.phase === 'off' || ocr.phase === 'cancelled') {
+    d.appendChild(el(doc, 'p', { cls: 'small', text: ocr.phase === 'off' ? STRINGS.autoOff : STRINGS.cancelled }));
+    d.appendChild(button(doc, STRINGS.readImages, () => act.read && act.read()));
+  }
+}
+function compareView(doc, d, facts, ctx) {
+  const cmp = ctx.compare || { phase: 'idle' };
+  const act = ctx.actions || {};
+  if (cmp.phase === 'idle') {
+    d.appendChild(button(doc, STRINGS.compare, () => act.compare && act.compare()));
+  } else if (cmp.phase === 'running') {
+    d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.comparing + '\u2026', attrs: { role: 'status' } }));
+    d.appendChild(button(doc, STRINGS.cancel, () => act.cancel && act.cancel()));
+  } else if (cmp.phase === 'done') {
+    const diff = cmp.diff || { onlyOnPack: [], onlyOnPage: [] };
+    const none = !diff.onlyOnPack.length && !diff.onlyOnPage.length;
+    d.appendChild(el(doc, 'p', { cls: 'small', text: none ? STRINGS.sameAsPack : STRINGS.differs }));
+    if (cmp.imageIndex && act.openImage) d.appendChild(button(doc, STRINGS.openImage, () => act.openImage(cmp.imageIndex)));
+    if (diff.onlyOnPack.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
+    if (diff.onlyOnPage.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
+    if (cmp.imageIndex) d.appendChild(el(doc, 'p', { cls: 'small', text: `Pack text read from gallery image ${cmp.imageIndex}.` }));
+    if (cmp.snippet) d.appendChild(el(doc, 'pre', { cls: 'snip', text: cmp.snippet }));
+  } else {
+    d.appendChild(el(doc, 'p', { cls: 'small', text: cmp.phase === 'none' ? STRINGS.noneFound : STRINGS.failed }));
+    d.appendChild(button(doc, STRINGS.compare, () => act.compare && act.compare()));
+  }
+}
+function buildIngredients(doc, facts, results, ctx) {
   const src = facts.ingredients.source;
+  const ocr = ctx.ocr || { phase: 'idle' };
+  const d = el(doc, 'details', { attrs: !src || src === 'ocr' || (ctx.compare && ctx.compare.phase !== 'idle') ? { open: '' } : {} });
+  const terms = [];
+  for (const r of results) for (const t of r.terms || []) { const w = t.mark || (r.tier === 'info' ? '' : t.text); if (w) terms.push(w); }
   if (!src) {
     d.appendChild(el(doc, 'summary', { text: 'Ingredients text read from this page' }));
     d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.noIngredients }));
+    ocrStatus(doc, d, facts, ctx);
+  } else if (src === 'ocr') {
+    d.appendChild(el(doc, 'summary', { text: 'Ingredients read from the pack image' }));
+    d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.ocrLabel + (ocr.imageIndex ? ` (gallery image ${ocr.imageIndex})` : '') }));
+    const tag = ocr.refined ? STRINGS.refinedRead : STRINGS.quickRead;
+    d.appendChild(el(doc, 'p', { cls: 'small', text: tag + (ocr.phase === 'running' && !ocr.refined ? '. ' + STRINGS.refining + '\u2026' : ''), attrs: { role: 'status' } }));
+    d.appendChild(highlighted(doc, facts.ingredients.text, terms));
+    if (facts.ingredients.snippet) d.appendChild(el(doc, 'pre', { cls: 'snip', text: facts.ingredients.snippet }));
+    if (ocr.phase === 'running') d.appendChild(button(doc, STRINGS.cancel, () => ctx.actions && ctx.actions.cancel && ctx.actions.cancel()));
+    else d.appendChild(button(doc, STRINGS.reread, () => ctx.actions && ctx.actions.reread && ctx.actions.reread()));
   } else {
     d.appendChild(el(doc, 'summary', { text: `Ingredients text read from this page (source: ${SOURCE_TEXT[src]})` }));
-    const terms = [];
-    for (const r of results) for (const t of r.terms || []) { const w = t.mark || (r.tier === 'info' ? '' : t.text); if (w) terms.push(w); }
-    const p = el(doc, 'p', { cls: 'small' });
-    for (const part of highlightParts(facts.ingredients.text, terms)) {
-      p.appendChild(part.mark ? el(doc, 'mark', { text: part.text }) : doc.createTextNode(part.text));
-    }
-    d.appendChild(p);
+    d.appendChild(highlighted(doc, facts.ingredients.text, terms));
     if (facts.ingredients.truncated) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.shortened }));
+    if (facts.imageUrls && facts.imageUrls.length && ctx.actions && ctx.actions.compare) compareView(doc, d, facts, ctx);
   }
   const m = facts.meta || {};
   const bits = [];
@@ -222,7 +312,26 @@ function buildIngredients(doc, facts, results) {
   if (bits.length) d.appendChild(el(doc, 'p', { cls: 'small', text: bits.join(', ') }));
   return d;
 }
-
+function groupByClaim(results) {
+  const map = new Map();
+  for (const r of results) {
+    if (!map.has(r.claim)) map.set(r.claim, []);
+    map.get(r.claim).push(r);
+  }
+  return [...map.values()];
+}
+function buildGroup(doc, group, ctx, facts, uidBase) {
+  const first = group[0];
+  const g = el(doc, 'div', { cls: 'group' });
+  g.appendChild(el(doc, 'h3', { cls: 'claimhead', text: `Claim: '${first.claimPhrase}'` }));
+  const chips = el(doc, 'div');
+  for (const label of first.claimSources || []) chips.appendChild(el(doc, 'span', { cls: 'chip', text: label }));
+  g.appendChild(chips);
+  if (first.confidence === 'stated-in-description') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.descriptionCaution }));
+  if (first.confidence === 'from-image') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.imageCaution }));
+  group.forEach((r, i) => g.appendChild(buildBlock(doc, r, ctx, facts, uidBase + i, i === 0)));
+  return g;
+}
 function applyStyles(doc, shadow) {
   const win = doc.defaultView || globalThis;
   try {
@@ -236,9 +345,61 @@ function applyStyles(doc, shadow) {
   shadow.appendChild(el(doc, 'style', { text: CSS }));
 }
 
-/** ctx = { info: {version, rulesCommit}, pageUrl, save? }. Returns the host element (already attached). */
+const differAlert = (ctx) => Boolean(ctx.compare && ctx.compare.alert);
+function buildWrap(doc, results, facts, ctx, host, shadow, open) {
+  const wrap = el(doc, 'div', { cls: 'wrap' });
+  const panel = el(doc, 'div', { cls: 'panel', attrs: { role: 'region', 'aria-label': 'ClaimCheck results' } });
+  panel.hidden = !open;
+  const top = ['mismatch', 'note', 'info', 'cannot-check', 'none'].find((t) => results.some((r) => r.tier === t));
+  const pill = el(doc, 'button', { cls: 'pill', text: pillText(results) + (differAlert(ctx) ? ' · page and pack differ' : ''), attrs: { type: 'button', 'aria-expanded': String(Boolean(open)), 'data-cc-top': top, ...(differAlert(ctx) ? { 'data-cc-differ': '1' } : {}) } });
+  pill.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    pill.setAttribute('aria-expanded', String(!panel.hidden));
+  });
+  const dismiss = el(doc, 'button', { cls: 'btn', text: STRINGS.dismiss, attrs: { type: 'button' } });
+  dismiss.addEventListener('click', () => host.remove());
+  panel.appendChild(el(doc, 'div', { cls: 'head', children: [el(doc, 'h2', { text: STRINGS.title }), dismiss] }));
+  panel.appendChild(el(doc, 'p', { cls: 'sub', text: STRINGS.subtitle }));
+  if (differAlert(ctx)) {
+    const diff = ctx.compare.diff;
+    const alert = el(doc, 'div', { cls: 'alert', attrs: { role: 'status' } });
+    alert.appendChild(el(doc, 'p', { cls: 'msg', text: STRINGS.packDiffer }));
+    if (diff.onlyOnPack.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
+    if (diff.onlyOnPage.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
+    if (ctx.compare.imageIndex) {
+      alert.appendChild(el(doc, 'p', { cls: 'small', text: `Pack text read from gallery image ${ctx.compare.imageIndex}.` }));
+      if (ctx.actions && ctx.actions.openImage) alert.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(ctx.compare.imageIndex)));
+    }
+    panel.appendChild(alert);
+  }
+  let uid = 0;
+  for (const group of groupByClaim(results)) {
+    panel.appendChild(buildGroup(doc, group, ctx, facts, uid));
+    uid += group.length;
+  }
+  panel.appendChild(buildIngredients(doc, facts, results, ctx));
+  const commit = String((ctx.info && ctx.info.rulesCommit) || '').slice(0, 7);
+  panel.appendChild(el(doc, 'p', { cls: 'foot', text: `${STRINGS.footer} Rules: off-claims ${commit}.` }));
+  wrap.appendChild(panel);
+  wrap.appendChild(pill);
+  return wrap;
+}
+/**
+ * ctx = { info: {version, rulesCommit}, pageUrl, save?, ocr?, compare?, actions? }.
+ * When a host already exists its contents are replaced in place (no new node, no flicker, panel state kept).
+ * Returns the host element (attached).
+ */
 export function renderBadge(doc, results, facts, ctx) {
-  for (const old of doc.querySelectorAll('[data-claimcheck="host"]')) old.remove();
+  const hosts = [...doc.querySelectorAll('[data-claimcheck="host"]')];
+  const existing = hosts.find((h) => h.shadowRoot && h.shadowRoot.querySelector('.wrap'));
+  for (const h of hosts) if (h !== existing) h.remove();
+  if (existing) {
+    const shadow = existing.shadowRoot;
+    const old = shadow.querySelector('.wrap');
+    const open = !shadow.querySelector('.panel').hidden;
+    old.replaceWith(buildWrap(doc, results, facts, ctx, existing, shadow, open));
+    return existing;
+  }
   const host = doc.createElement('div');
   host.setAttribute('data-claimcheck', 'host');
   // `all: initial` must come first so it does not reset the position properties after it.
@@ -247,33 +408,16 @@ export function renderBadge(doc, results, facts, ctx) {
   }
   const shadow = host.attachShadow({ mode: 'open' });
   applyStyles(doc, shadow);
-
-  const wrap = el(doc, 'div', { cls: 'wrap' });
-  const panel = el(doc, 'div', { cls: 'panel', attrs: { role: 'region', 'aria-label': 'ClaimCheck results' } });
-  panel.hidden = true;
-  const top = ['mismatch', 'note', 'info', 'cannot-check', 'none'].find((t) => results.some((r) => r.tier === t));
-  const pill = el(doc, 'button', { cls: 'pill', text: pillText(results), attrs: { type: 'button', 'aria-expanded': 'false', 'data-cc-top': top } });
-  const setOpen = (open) => { panel.hidden = !open; pill.setAttribute('aria-expanded', String(open)); };
-  pill.addEventListener('click', () => setOpen(panel.hidden));
-  shadow.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) { setOpen(false); pill.focus(); } });
-
-  const dismiss = el(doc, 'button', { cls: 'btn', text: STRINGS.dismiss, attrs: { type: 'button' } });
-  dismiss.addEventListener('click', () => host.remove());
-  panel.appendChild(el(doc, 'div', { cls: 'head', children: [el(doc, 'h2', { text: STRINGS.title }), dismiss] }));
-  panel.appendChild(el(doc, 'p', { cls: 'sub', text: STRINGS.subtitle }));
-  const ruled = new Set();
-  results.forEach((r, i) => {
-    const withRule = !ruled.has(r.claim);
-    ruled.add(r.claim);
-    panel.appendChild(buildBlock(doc, r, ctx, facts, i, withRule));
+  shadow.addEventListener('keydown', (e) => {
+    const panel = shadow.querySelector('.panel');
+    if (e.key === 'Escape' && panel && !panel.hidden) {
+      panel.hidden = true;
+      const pill = shadow.querySelector('.pill');
+      pill.setAttribute('aria-expanded', 'false');
+      pill.focus();
+    }
   });
-  panel.appendChild(buildIngredients(doc, facts, results));
-  const commit = String((ctx.info && ctx.info.rulesCommit) || '').slice(0, 7);
-  panel.appendChild(el(doc, 'p', { cls: 'foot', text: `${STRINGS.footer} Rules: off-claims ${commit}.` }));
-
-  wrap.appendChild(panel);
-  wrap.appendChild(pill);
-  shadow.appendChild(wrap);
+  shadow.appendChild(buildWrap(doc, results, facts, ctx, host, shadow, false));
   doc.body.appendChild(host);
   return host;
 }

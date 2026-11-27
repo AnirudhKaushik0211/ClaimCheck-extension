@@ -1,26 +1,100 @@
 {
   "manifest_version": 3,
   "name": "ClaimCheck for Amazon.in",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Compares food label claims on Amazon.in product pages with the ingredients on the same page. Runs only on your device.",
   "minimum_chrome_version": "109",
-  "permissions": ["storage"],
+  "permissions": [
+    "storage",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "https://m.media-amazon.com/images/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
       "matches": [
-        "https://www.amazon.in/dp/*",
-        "https://www.amazon.in/*/dp/*",
-        "https://www.amazon.in/gp/product/*"
+        "https://www.amazon.in/*",
+        "https://amazon.in/*",
+        "https://m.amazon.in/*"
       ],
       "exclude_matches": [
         "https://www.amazon.in/gp/cart/*",
+        "https://www.amazon.in/cart/*",
         "https://www.amazon.in/gp/buy/*",
+        "https://www.amazon.in/checkout/*",
+        "https://www.amazon.in/*/checkout/*",
+        "https://www.amazon.in/ap/*",
         "https://www.amazon.in/gp/css/*",
         "https://www.amazon.in/gp/your-account/*",
-        "https://www.amazon.in/ap/*",
-        "https://www.amazon.in/*/checkout/*"
+        "https://www.amazon.in/your-account/*",
+        "https://www.amazon.in/gp/registry/wishlist/*",
+        "https://www.amazon.in/hz/wishlist/*",
+        "https://www.amazon.in/wishlist/*",
+        "https://www.amazon.in/s",
+        "https://www.amazon.in/s?*",
+        "https://www.amazon.in/s/*",
+        "https://www.amazon.in/gp/goldbox/*",
+        "https://www.amazon.in/deals",
+        "https://www.amazon.in/deals/*",
+        "https://www.amazon.in/gp/bestsellers/*",
+        "https://www.amazon.in/product-reviews/*",
+        "https://www.amazon.in/gp/aw/c/*",
+        "https://www.amazon.in/gp/aw/ya/*",
+        "https://www.amazon.in/gp/aw/o/*",
+        "https://amazon.in/gp/cart/*",
+        "https://amazon.in/cart/*",
+        "https://amazon.in/gp/buy/*",
+        "https://amazon.in/checkout/*",
+        "https://amazon.in/*/checkout/*",
+        "https://amazon.in/ap/*",
+        "https://amazon.in/gp/css/*",
+        "https://amazon.in/gp/your-account/*",
+        "https://amazon.in/your-account/*",
+        "https://amazon.in/gp/registry/wishlist/*",
+        "https://amazon.in/hz/wishlist/*",
+        "https://amazon.in/wishlist/*",
+        "https://amazon.in/s",
+        "https://amazon.in/s?*",
+        "https://amazon.in/s/*",
+        "https://amazon.in/gp/goldbox/*",
+        "https://amazon.in/deals",
+        "https://amazon.in/deals/*",
+        "https://amazon.in/gp/bestsellers/*",
+        "https://amazon.in/product-reviews/*",
+        "https://amazon.in/gp/aw/c/*",
+        "https://amazon.in/gp/aw/ya/*",
+        "https://amazon.in/gp/aw/o/*",
+        "https://m.amazon.in/gp/cart/*",
+        "https://m.amazon.in/cart/*",
+        "https://m.amazon.in/gp/buy/*",
+        "https://m.amazon.in/checkout/*",
+        "https://m.amazon.in/*/checkout/*",
+        "https://m.amazon.in/ap/*",
+        "https://m.amazon.in/gp/css/*",
+        "https://m.amazon.in/gp/your-account/*",
+        "https://m.amazon.in/your-account/*",
+        "https://m.amazon.in/gp/registry/wishlist/*",
+        "https://m.amazon.in/hz/wishlist/*",
+        "https://m.amazon.in/wishlist/*",
+        "https://m.amazon.in/s",
+        "https://m.amazon.in/s?*",
+        "https://m.amazon.in/s/*",
+        "https://m.amazon.in/gp/goldbox/*",
+        "https://m.amazon.in/deals",
+        "https://m.amazon.in/deals/*",
+        "https://m.amazon.in/gp/bestsellers/*",
+        "https://m.amazon.in/product-reviews/*",
+        "https://m.amazon.in/gp/aw/c/*",
+        "https://m.amazon.in/gp/aw/ya/*",
+        "https://m.amazon.in/gp/aw/o/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }
@@ -28,11 +102,22 @@
   "action": {
     "default_title": "ClaimCheck",
     "default_popup": "popup.html",
-    "default_icon": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" }
+    "default_icon": {
+      "16": "icons/16.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
   },
-  "options_ui": { "page": "options.html", "open_in_tab": true },
-  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
   "content_security_policy": {
-    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "extension_pages": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://m.media-amazon.com/images/; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   }
 }

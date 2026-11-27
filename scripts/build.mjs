@@ -10,12 +10,16 @@ const oi = process.argv.indexOf('--out');
 const outDir = oi >= 0 ? resolve(process.argv[oi + 1]) : join(root, 'extension');
 
 export const BUNDLES = {
-  'content.js': { modules: ['vendor/rules', 'text', 'claims', 'nutrition', 'parser', 'evaluate', 'highlight', 'feedback-schema', 'feedback', 'ui', 'content'], entry: 'main(BUILD_INFO);' },
+  'content.js': { modules: ['vendor/rules', 'text', 'urls', 'image-allow', 'ocr-config', 'claims', 'nutrition', 'parser', 'ocr-text', 'ingredient-diff', 'evaluate', 'highlight', 'feedback-schema', 'feedback', 'ocr-client', 'ui', 'content'], entry: 'main(BUILD_INFO);' },
+  'background.js': { modules: ['urls', 'image-allow', 'ocr-config', 'background'], entry: 'initBackground();' },
+  'offscreen.js': { modules: ['ocr-config', 'image-allow', 'ocr-image-loader', 'ocr-engine', 'offscreen'], entry: 'initOffscreen();' },
   'options.js': { modules: ['text', 'feedback-schema', 'options'], entry: 'initOptions(BUILD_INFO);' },
   'popup.js': { modules: ['popup'], entry: 'initPopup();' }
 };
 export const BANNED = ['innerHTML', 'outerHTML', 'insertAdjacent', 'document.write', 'eval(', 'new Function', 'fetch(', 'XMLHttpRequest', 'sendBeacon', 'WebSocket', 'importScripts', 'document.cookie', 'localStorage', 'sessionStorage'];
 
+// Tokens allowed in named modules only. Network access exists in exactly one module.
+export const BANNED_ALLOWED_IN = { 'fetch(': ['ocr-image-loader'] };
 const REL_IMPORT = /^import\s.*from\s+['"]\.\/.*['"];?\s*$/;
 
 function fail(msg) { console.error('build: ' + msg); process.exit(1); }
@@ -41,6 +45,7 @@ export function buildAll() {
     const seen = new Map();
     const bodies = modules.map((m) => {
       const body = prepare(m);
+      for (const tok of BANNED) if (body.includes(tok) && !(BANNED_ALLOWED_IN[tok] || []).includes(m)) fail(`module ${m} contains banned token: ${tok}`);
       for (const match of body.matchAll(/^(?:async\s+)?(?:const|let|function|class)\s+(\w+)/gm)) {
         if (seen.has(match[1])) fail(`duplicate top-level name "${match[1]}" in ${m} and ${seen.get(match[1])} (${file})`);
         seen.set(match[1], m);
@@ -48,7 +53,6 @@ export function buildAll() {
       return `// ---- ${m} ----\n${body}`;
     });
     const code = `(() => {\n'use strict';\nconst BUILD_INFO = Object.freeze(${JSON.stringify(info)});\n${bodies.join('\n')}\n${entry}\n})();\n`;
-    for (const tok of BANNED) if (code.includes(tok)) fail(`${file} contains banned token: ${tok}`);
     if (/^(?:import|export)\s/m.test(code)) fail(`${file} still contains an import or export line`);
     outputs[file] = code;
   }
@@ -61,3 +65,4 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   for (const [file, code] of Object.entries(outputs)) writeFileSync(join(outDir, file), code);
   console.log('build: wrote ' + Object.keys(outputs).join(', ') + ' to ' + outDir);
 }
+

@@ -2,7 +2,7 @@
 // traffic to the real Amazon. Run with: npm run test:e2e
 import test, { describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { launchWithExtension } from './launch.mjs';
 import { ROOT } from '../helpers.mjs';
@@ -15,12 +15,38 @@ const withClaim = (html, phrase) => html.replace(/<ul[^>]*>/, (m) => m + `<li>${
 const stripPageMarkup = (html) => html.replace(/<img\b[^>]*>/g, '').replace(/<script\b[\s\S]*?<\/script>/g, '');
 
 const CHANNELS = ['msedge', 'chrome'];
+const CLAIM_PAGE = withClaim(amazon('B0SYNTH001'), 'No Added Sugar');
+const FORMAT_PATHS = ['/Some-Slug/dp/B0SYNTH010/ref=sr_1_1?th=1&psc=1', '/gp/product/B0SYNTH011', '/gp/aw/d/B0SYNTH012', '/gp/aw/dp/B0SYNTH013', '/exec/obidos/ASIN/B0SYNTH014', '/o/B0SYNTH015', '/product/B0SYNTH016', '/some-slug/product/B0SYNTH017', '/dp/B0SYNTH018#reviews', '/gp/product?asin=B0SYNTH019'];
+const urlFormatPages = () => Object.fromEntries(FORMAT_PATHS.map((p) => [p.includes('?asin') ? '/gp/product?asin' : p.split(/[?#]/)[0], CLAIM_PAGE]));
+const gallery = (img) => `<div id="imgTagWrapperId"><img id="landingImage" data-a-dynamic-image='{"https://m.media-amazon.com/images/I/${img}._SX679_.jpg":[679,679]}'></div>`;
+const imagePage = (asin, img) => `<!doctype html><html><body><span id="productTitle">Image Muesli No Added Sugar ${asin}</span>${gallery(img)}<div id="feature-bullets"><ul><li>Crunchy</li></ul></div></body></html>`;
+const comparePage = (asin, img) => `<!doctype html><html><body><span id="productTitle">Compare Muesli No Added Sugar ${asin}</span>${gallery(img)}<div id="important-information"><h4>Ingredients:</h4><p>Oats, Almonds, Walnuts, Cashews, Salt.</p><h4>Legal Disclaimer:</h4><p>x</p></div></body></html>`;
+const navPage = (title) => `<!doctype html><html><body><span id="productTitle">${title}</span><div id="important-information"><h4>Ingredients:</h4><p>Oats, honey.</p></div></body></html>`;
+/** Draws dark-on-light text in a page of the test browser and returns it as PNG bytes. */
+async function makePackPng(ctx, lines = ['INGREDIENTS: Oats, Jaggery, Palm Oil,', 'Salt, Cocoa, Almonds.']) {
+  const page = await ctx.newPage();
+  try {
+    await page.goto('https://www.amazon.in/e2e-blank');
+    const dataUrl = await page.evaluate((ls) => {
+      const c = document.createElement('canvas'); c.width = 1400; c.height = 120 + ls.length * 80;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = '#000'; g.font = 'bold 44px Arial';
+      ls.forEach((l, i) => g.fillText(l, 40, 110 + i * 80));
+      return c.toDataURL('image/png');
+    }, lines);
+    return Buffer.from(dataUrl.split(',')[1], 'base64');
+  } finally { await page.close(); }
+}
+const shadowText = (page) => page.locator('[data-claimcheck="host"]').evaluate((h) => h.shadowRoot.textContent);
+const waitShadow = (page, re) => page.waitForFunction((src) => { const h = document.querySelector('[data-claimcheck="host"]'); return h && new RegExp(src).test(h.shadowRoot.textContent); }, re.source, { timeout: 30000 });
 let loadedAny = 0;
 const failures = [];
 
 for (const channel of CHANNELS) {
   describe(`real browser: ${channel}`, () => {
-    let b, pages = {}, requests = [];
+    let b, pages = {}, requests = [], cdp, png;
+    const imageRequests = [];
+    const imageBodies = {};
     before(async () => {
       try { b = await launchWithExtension(channel); } catch (e) { failures.push(e.message); return; }
       loadedAny++;
@@ -28,6 +54,24 @@ for (const channel of CHANNELS) {
       b.ctx.on('request', (r) => requests.push(r.url()));
       // catch-all first (lowest priority): any other http(s) host is aborted and recorded
       await b.ctx.route(/^https?:\/\/(?!www\.amazon\.in\/)/, (r) => { requests.push('BLOCKED ' + r.request().url()); r.abort(); });
+      // The offscreen page's image downloads are not seen by context.route, so they are answered through the browser's CDP Fetch domain.
+      cdp = await b.ctx.browser().newBrowserCDPSession();
+      await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://m.media-amazon.com/images/I/*' }] });
+      cdp.on('Fetch.requestPaused', async (e) => {
+        const u = e.request.url;
+        try {
+          if (/^https:\/\/m\.media-amazon\.com\/images\/I\//.test(u)) {
+            imageRequests.push(u);
+            const body = imageBodies[u.split('/').pop().split('.')[0]] || png;
+            await cdp.send('Fetch.fulfillRequest', { requestId: e.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: body.toString('base64') });
+          } else if (/^(https:\/\/www\.amazon\.in\/|chrome-extension:|data:|blob:)/.test(u)) {
+            await cdp.send('Fetch.continueRequest', { requestId: e.requestId });
+          } else {
+            requests.push('BLOCKED ' + u);
+            await cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' });
+          }
+        } catch { /* target closed */ }
+      });
       pages = {
         '/dp/B0SYNTH001': withClaim(amazon('B0SYNTH001'), 'No Added Sugar'),
         '/dp/B0SYNTH002': amazon('B0SYNTH002'),
@@ -38,16 +82,31 @@ for (const channel of CHANNELS) {
         '/dp/SWEET00000': synthetic('sweetener'),
         '/gp/cart/view.html': withClaim(amazon('B0SYNTH001'), 'No Added Sugar'),
         '/ap/signin': withClaim(amazon('B0SYNTH001'), 'No Added Sugar'),
-        '/s': withClaim(amazon('B0SYNTH001'), 'No Added Sugar')
+        '/s': withClaim(amazon('B0SYNTH001'), 'No Added Sugar'),
+        ...urlFormatPages(),
+        '/dp/B0SYNTH020': synthetic('details-specialty'),
+        '/dp/B0SYNTH021': synthetic('description-only-claim'),
+        '/dp/B0SYNTH030': imagePage('B0SYNTH030', 'B0SYNTHimg1'),
+        '/dp/B0SYNTH031': imagePage('B0SYNTH031', 'B0SYNTHimg2'),
+        '/dp/B0SYNTH032': imagePage('B0SYNTH032', 'B0SYNTHimg3'),
+        '/dp/B0SYNTH033': comparePage('B0SYNTH033', 'B0SYNTHimg4'),
+        '/dp/B0SYNTH040': navPage('Nav Muesli No Added Sugar'),
+        '/dp/B0SYNTH041': navPage('Nav Muesli No Added Sugar'),
+        '/gp/buy/spc/handlers/display.html': withClaim(amazon('B0SYNTH001'), 'No Added Sugar'),
+        '/hz/wishlist/ls': withClaim(amazon('B0SYNTH001'), 'No Added Sugar')
       };
       await b.ctx.route(/^https:\/\/www\.amazon\.in\//, (r) => {
         const u = new URL(r.request().url());
-        const body = pages[u.pathname];
+        const body = pages[u.pathname] || (u.pathname === '/gp/product' && u.searchParams.get('asin') === 'B0SYNTH019' ? pages['/gp/product?asin'] : null);
         if (body) r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body });
         else r.fulfill({ status: 404, contentType: 'text/plain', body: 'not a fixture' });
       });
+      // Pack images are drawn in a fixture page, so only after the www.amazon.in route is in place (no real traffic).
+      png = await makePackPng(b.ctx);
+      imageBodies.B0SYNTHimg3 = await makePackPng(b.ctx, ['Nothing to read here']);
+      imageBodies.B0SYNTHimg4 = await makePackPng(b.ctx, ['INGREDIENTS: Oats, Almonds, Walnuts,', 'Cashews, Honey, Salt.']);
     });
-    after(async () => { if (b) await b.close(); });
+    after(async () => { if (b) { writeFileSync(join(ROOT, '.tmp', `e2e-requests-${channel}.txt`), requests.join('\n')); await b.close(); } });
 
     const open = async (path) => {
       const page = await b.ctx.newPage();
@@ -79,7 +138,7 @@ for (const channel of CHANNELS) {
       assert.equal(await p1.locator('button.pill').innerText(), 'ClaimCheck: cannot check');
       assert.equal(await p1.locator('.block.mismatch').count(), 0);
       await p1.locator('button.pill').click();
-      assert.deepEqual(await p1.locator('p.msg').allInnerTexts(), ['Cannot check from label text: lactose must not exceed 0.1 per cent., a lab test.']);
+      assert.deepEqual(await p1.locator('p.msg').allInnerTexts(), ['Cannot check: nutrition not on page', 'Cannot check from label text: lactose must not exceed 0.1 per cent., a lab test.']);
       const p2 = await open('/dp/B0SYNTH003');
       assert.match(await p2.locator('p.msg').first().innerText(), /label says 'No Added Sugar', ingredients list 'Honey'/);
       const p3 = await open('/dp/B0SYNTH004');
@@ -104,9 +163,97 @@ for (const channel of CHANNELS) {
       assert.equal(await page.locator('[data-claimcheck="host"]').evaluate((h) => h.shadowRoot.querySelectorAll('img, svg, script').length), 0);
       await page.close();
     });
-    test('cart, sign-in and search pages show nothing', async (t) => {
+    test('every supported product URL format shows the pill', async (t) => {
       if (skipIfNotLoaded(t)) return;
-      for (const p of ['/gp/cart/view.html', '/ap/signin', '/s']) {
+      for (const path of FORMAT_PATHS) {
+        const page = await open(path);
+        assert.match(await page.locator('button.pill').innerText(), /^ClaimCheck: possible mismatch/, path);
+        await page.close();
+      }
+    });
+    test('a Specialty row claim shows its source chip; a description-only claim shows the caution', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      const p1 = await open('/dp/B0SYNTH020');
+      await p1.locator('button.pill').click();
+      assert.ok((await p1.locator('.chip').allInnerTexts()).includes('Product details: Specialty'));
+      const p2 = await open('/dp/B0SYNTH021');
+      await p2.locator('button.pill').click();
+      assert.ok((await p2.locator('.chip').allInnerTexts()).includes('Description'));
+      assert.match(await p2.locator('.panel').innerText(), /Descriptions sometimes cover other variants; check the pack\./);
+      await p1.close(); await p2.close();
+    });
+    test('in-page navigation to another ASIN replaces the badge once', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      const page = await open('/dp/B0SYNTH040');
+      const before = await page.locator('[data-claimcheck="host"]').count();
+      assert.equal(before, 1);
+      await page.evaluate(() => { document.querySelector('[data-claimcheck="host"]').setAttribute('data-e2e-old', '1'); document.querySelector('#productTitle').textContent = 'Other Bites Zero Sugar'; history.pushState({}, '', '/dp/B0SYNTH041'); });
+      await page.waitForFunction(() => document.querySelector('[data-claimcheck="host"]') && !document.querySelector('[data-e2e-old]'), null, { timeout: 5000 });
+      assert.equal(await page.locator('[data-claimcheck="host"]').count(), 1);
+      assert.match(await page.locator('[data-claimcheck="host"]').evaluate((h) => h.shadowRoot.textContent), /Zero Sugar/);
+      await page.close();
+    });
+    test('OCR: with auto-read on, a claim and no ingredients text reads the pack image by itself', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      const n0 = imageRequests.length;
+      const page = await open('/dp/B0SYNTH030');
+      await page.locator('button.pill').click();
+      await waitShadow(page, /Read from pack image \(OCR\) \u2014 may contain errors/);
+      const text = await shadowText(page);
+      assert.match(text, /Possible mismatch \(from image\): label says 'No Added Sugar', ingredients list '.*Jaggery/i);
+      assert.match(await page.locator('pre.snip').first().innerText(), /Jaggery/i);
+      assert.match(text, /Quick read|Refined read/);
+      assert.equal(imageRequests.length - n0, 1);
+      // a second visit uses the cache: no image request
+      const again = await open('/dp/B0SYNTH030');
+      await again.locator('button.pill').click();
+      await waitShadow(again, /Read from pack image/);
+      assert.equal(imageRequests.length - n0, 1);
+      await page.close(); await again.close();
+    });
+    test('OCR: Cancel stops the job, and Auto-read off means no image request until Read pack images is clicked', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      const opt = await b.ctx.newPage();
+      await opt.goto(`chrome-extension://${b.id}/options.html`);
+      await opt.locator('#autoRead').uncheck();
+      await opt.waitForTimeout(200);
+      const n0 = imageRequests.length;
+      const page = await open('/dp/B0SYNTH031');
+      await page.waitForTimeout(800);
+      assert.equal(imageRequests.length, n0, 'no image request while auto-read is off');
+      await page.locator('button.pill').click();
+      await waitShadow(page, /Auto-read pack images is off in options/);
+      await page.getByRole('button', { name: 'Read pack images' }).click();
+      await waitShadow(page, /Read from pack image \(OCR\)/);
+      assert.equal(imageRequests.length, n0 + 1);
+      await opt.locator('#autoRead').check();
+      await opt.waitForTimeout(200);
+      const p3 = await open('/dp/B0SYNTH032');
+      await p3.locator('button.pill').click();
+      const cancel = p3.getByRole('button', { name: 'Cancel' });
+      if (await cancel.count()) {
+        await cancel.click();
+        await waitShadow(p3, /Reading pack images was cancelled|could not verify/);
+      }
+      await page.close(); await p3.close(); await opt.close();
+    });
+    test('Compare with pack (on click): honey only on the pack shows the neutral Page and pack differ alert', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      const page = await open('/dp/B0SYNTH033');
+      await page.locator('button.pill').click();
+      await page.getByText(/Ingredients text read from this page/).click();
+      await page.getByRole('button', { name: 'Compare with pack' }).click();
+      await waitShadow(page, /Page and pack ingredients differ/);
+      const text = await shadowText(page);
+      assert.match(text, /Page and pack ingredients differ \(read by OCR \u2014 check the photo\)/);
+      assert.match(text, /On the pack image, not in the page text: Honey/i);
+      assert.ok(!/inaccurate/i.test(text));
+      assert.equal(await page.locator('.block.mismatch').count(), 0, 'not a rules finding');
+      await page.close();
+    });
+    test('cart, sign-in, search, buy and wishlist pages show nothing', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      for (const p of ['/gp/cart/view.html', '/ap/signin', '/s', '/gp/buy/spc/handlers/display.html', '/hz/wishlist/ls']) {
         const page = await open(p);
         assert.equal(await page.locator('[data-claimcheck="host"]').count(), 0, p);
         await page.close();
@@ -131,24 +278,26 @@ for (const channel of CHANNELS) {
       const [download] = await Promise.all([opt.waitForEvent('download'), opt.click('#export')]);
       assert.match(download.suggestedFilename(), /^claimcheck-feedback-\d{4}-\d{2}-\d{2}\.json$/);
       const data = JSON.parse(readFileSync(await download.path(), 'utf8'));
-      assert.equal(data.schema, 'claimcheck-feedback/1');
-      assert.equal(data.extensionVersion, '0.1.0');
+      assert.equal(data.schema, 'claimcheck-feedback/2');
+      assert.equal(data.extensionVersion, '0.2.0');
       assert.equal(data.rulesSource.source, 'off-claims');
       assert.match(data.rulesSource.commit, /^[0-9a-f]{40}$/);
       assert.equal(data.records.length, 1);
       const r = data.records[0];
-      assert.deepEqual([r.schema, r.asin, r.claim, r.tier, r.reason, r.note], [1, 'B0SYNTH001', 'no-added-sugar', 'mismatch', 'ingredient-not-covered', 'e2e note']);
+      assert.deepEqual([r.schema, r.asin, r.claim, r.tier, r.reason, r.note], [2, 'B0SYNTH001', 'no-added-sugar', 'mismatch', 'ingredient-not-covered', 'e2e note']);
       assert.equal(r.pageUrl, 'https://www.amazon.in/dp/B0SYNTH001');
       // the toolbar popup page loads and states the data notice
       const pop = await b.ctx.newPage();
       await pop.goto(`chrome-extension://${b.id}/popup.html`);
-      assert.match(await pop.innerText('body'), /Nothing leaves your browser/);
+      assert.match(await pop.innerText('body'), /Nothing is sent anywhere\. .*downloads the product's own pack images/);
       await pop.close(); await opt.close();
     });
     test('network: only www.amazon.in (served from fixtures) and chrome-extension:// pages; nothing blocked', async (t) => {
       if (skipIfNotLoaded(t)) return;
       const external = requests.filter((u) => !/^(https:\/\/www\.amazon\.in\/|chrome-extension:\/\/|data:|about:|blob:)/.test(u));
       assert.deepEqual(external, [], 'requests to other hosts: ' + external.join(', '));
+      assert.ok(imageRequests.length > 0, 'OCR tests downloaded images');
+      for (const u of imageRequests) assert.match(u, /^https:\/\/m\.media-amazon\.com\/images\/I\/B0SYNTHimg\d\._SL1500_\.jpg$/);
       assert.ok(requests.some((u) => u.startsWith('https://www.amazon.in/')));
     });
   });

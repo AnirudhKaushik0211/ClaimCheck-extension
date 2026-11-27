@@ -1,7 +1,9 @@
 // Reads the product sections of an Amazon.in page. Pure function over a Document.
-// Text only. Nothing outside the sections listed here is read.
+// Text only. Nothing outside the sections listed here is read. Questions, answers and reviews are never read.
 import { textOf, clip } from './text.mjs';
-
+import { asinFromUrl } from './urls.mjs';
+import { IMAGE_URL_RE } from './image-allow.mjs';
+import { OCR_CONFIG } from './ocr-config.mjs';
 const SOURCES = [
   ['important-information', ['#important-information']],
   ['product-description', ['#productDescription', '#productDescription_feature_div']],
@@ -14,27 +16,56 @@ const MAX_INGREDIENTS = 2500;
 const MAX_TITLE = 300;
 const MAX_BULLET = 600;
 const MAX_BULLETS = 15;
-
-export function extractIngredients(sectionText) {
-  const m = LABEL_RE.exec(sectionText || '');
+const MAX_DETAIL_ROWS = 60;
+const MAX_SCRIPT_READ = 400000;
+const CLAIM_LABELS = [[/^specialty$/i, 'Specialty'], [/^special features?$/i, 'Special feature'], [/^diet type$/i, 'Diet type'], [/^allergen information$/i, 'Allergen information']];
+const DROP_HEADING_RE = /^(?:ingredients?|directions?(?:\s+for\s+use)?|legal\s+disclaimer|safety\s+information|indications?|nutrition(?:al)?\s+(?:information|facts|value))\s*:?/i;
+const ANY_HEADING_RE = /^[A-Z][A-Za-z &/,'-]{2,40}:/;
+/** Where the ingredients block sits in a text: { start, end } (end is exclusive), or null. */
+export function ingredientsSpan(sectionText) {
+  const text = sectionText || '';
+  const m = LABEL_RE.exec(text);
   if (!m) return null;
-  let rest = sectionText.slice(m.index + m[0].length);
-  const stop = STOP_RE.exec(rest);
-  if (stop) rest = rest.slice(0, stop.index);
-  let text = rest.replace(/\s+/g, ' ').trim();
+  const from = m.index + m[0].length;
+  const stop = STOP_RE.exec(text.slice(from));
+  return { start: m.index, labelEnd: from, end: stop ? from + stop.index : text.length };
+}
+export function extractIngredients(sectionText) {
+  const span = ingredientsSpan(sectionText);
+  if (!span) return null;
+  let text = sectionText.slice(span.labelEnd, span.end).replace(/\s+/g, ' ').trim();
   if (text.length < 3) return null;
   let truncated = false;
   if (text.length > MAX_INGREDIENTS) { text = text.slice(0, MAX_INGREDIENTS); truncated = true; }
   return { text, truncated };
 }
-
+/** Removes the ingredients block and the legal disclaimer tail, so that claim words inside them are not read as claims. */
+export function stripNonClaimText(text) {
+  let t = text || '';
+  const span = ingredientsSpan(t);
+  if (span) t = t.slice(0, span.start) + '\n' + t.slice(span.end);
+  const legal = /\blegal\s+disclaimer\s*:?/i.exec(t);
+  if (legal) t = t.slice(0, legal.index);
+  return t;
+}
+/** Keeps the unlabelled lead and unknown headings of #important-information; drops Ingredients, Directions, Legal disclaimer, Safety, Indications, Nutrition. */
+export function importantClaimText(text) {
+  const keep = [];
+  let dropping = false;
+  for (const line of (text || '').split('\n')) {
+    const t = line.trim();
+    if (DROP_HEADING_RE.test(t)) { dropping = true; continue; }
+    if (ANY_HEADING_RE.test(t)) dropping = false;
+    if (!dropping) keep.push(line);
+  }
+  return keep.join('\n');
+}
 function safe(name, fn, fallback) {
   try { return fn(); } catch (e) {
     console.debug('[ClaimCheck] source skipped', name);
     return fallback;
   }
 }
-
 function firstElement(doc, selectors) {
   for (const s of selectors) {
     const el = doc.querySelector(s);
@@ -42,41 +73,96 @@ function firstElement(doc, selectors) {
   }
   return null;
 }
-
-function readMeta(doc) {
-  const meta = {};
+const tidy = (s) => String(s || '').replace(/\s+/g, ' ').replace(/^[\s:\-]+|[\s:]+$/g, '').trim();
+/** Rows of the product-details areas as [{label, value}]. */
+export function readDetailRows(doc) {
   const rows = [];
-  for (const li of doc.querySelectorAll('#detailBullets_feature_div li')) rows.push(textOf(li, 2000));
-  if (!rows.length) {
-    for (const tr of doc.querySelectorAll('#productDetails_techSpec_section_1 tr, #productDetails_detailBullets_sections1 tr')) {
-      const th = tr.querySelector('th'); const td = tr.querySelector('td');
-      if (th && td) rows.push(textOf(th, 200) + ' : ' + textOf(td, 2000));
-    }
+  const add = (label, value) => {
+    const l = tidy(label); const v = tidy(value);
+    if (l && v && rows.length < MAX_DETAIL_ROWS) rows.push({ label: l, value: v });
+  };
+  for (const li of doc.querySelectorAll('#detailBullets_feature_div li, #detailBulletsWrapper_feature_div li, #productFactsDesktopExpander li')) {
+    const t = textOf(li, 2000).replace(/\s+/g, ' ');
+    const i = t.indexOf(':');
+    if (i > 0) add(t.slice(0, i), t.slice(i + 1));
   }
-  for (const row of rows) {
-    const i = row.indexOf(':');
-    if (i < 0) continue;
-    const label = row.slice(0, i).replace(/\s+/g, ' ').trim().toLowerCase();
-    const value = clip(row.slice(i + 1).replace(/\s+/g, ' ').trim(), 120);
-    if (!value) continue;
-    if (label === 'manufacturer' && !meta.manufacturer) meta.manufacturer = value;
-    else if (label === 'generic name' && !meta.genericName) meta.genericName = value;
-    else if (label === 'net quantity' && !meta.netQuantity) meta.netQuantity = value;
+  const tableSelectors = ['#productDetails_techSpec_section_1', '#productDetails_techSpec_section_2', '#productDetails_detailBullets_sections1', '#productDetails_db_sections',
+    '#technicalSpecifications_section_1', '#item_details', '#prodDetails', '#productOverview_feature_div', '#productFactsDesktopExpander', '#poExpander'].map((s) => s + ' tr').join(', ') + ', tr[class*="po-"], table.voyager-ns-desktop-table tr, table.prodDetTable tr';
+  for (const tr of doc.querySelectorAll(tableSelectors)) {
+    const cells = tr.querySelectorAll('th, td');
+    if (cells.length >= 2) add(textOf(cells[0], 200), textOf(cells[1], 2000));
+  }
+  for (const f of doc.querySelectorAll('.product-facts-detail')) {
+    const l = f.querySelector('.a-col-left'); const r = f.querySelector('.a-col-right');
+    if (l && r) add(textOf(l, 200), textOf(r, 2000));
+  }
+  const seen = new Set();
+  return rows.filter((r) => { const k = r.label.toLowerCase() + '|' + r.value.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+function metaFromRows(rows) {
+  const meta = {};
+  for (const { label, value } of rows) {
+    const l = label.toLowerCase();
+    const v = clip(value, 120);
+    if (l === 'manufacturer' && !meta.manufacturer) meta.manufacturer = v;
+    else if (l === 'generic name' && !meta.genericName) meta.genericName = v;
+    else if (l === 'net quantity' && !meta.netQuantity) meta.netQuantity = v;
   }
   return meta;
 }
-
 export function asinFromPath(pathname) {
-  const m = /^\/(?:[^/]+\/)?(?:dp|gp\/product)\/([A-Z0-9]{10})(?:[/?]|$)/.exec(pathname || '');
-  return m ? m[1] : null;
+  return asinFromUrl('www.amazon.in', pathname || '', '');
 }
-
+const imageId = (u) => (u.split('/').pop() || '').split('.')[0];
+const SIZE_TOKEN_RE = /\._[A-Za-z0-9_,]+_\.(jpg|jpeg|png|webp)$/;
+const bigger = (u) => u.replace(SIZE_TOKEN_RE, '._SL1500_.$1');
+/** Product gallery image URLs on Amazon's image server, main image first. Never evaluates page script. */
+export function readImageUrls(doc) {
+  const found = [];
+  safe('image-main', () => {
+    const img = doc.querySelector('#landingImage') || doc.querySelector('#imgTagWrapperId img');
+    if (!img) return;
+    const raw = img.getAttribute('data-a-dynamic-image');
+    if (raw && raw.length < 20000) {
+      const best = Object.entries(JSON.parse(raw)).filter(([, d]) => Array.isArray(d)).sort((a, b) => b[1][0] * b[1][1] - a[1][0] * a[1][1])[0];
+      if (best) found.push(bigger(best[0]));
+    }
+    const hi = img.getAttribute('data-old-hires');
+    if (hi) found.push(hi);
+  }, null);
+  safe('image-scripts', () => {
+    for (const s of doc.querySelectorAll('script:not([src])')) {
+      const t = clip(s.textContent || '', MAX_SCRIPT_READ);
+      if (!t.includes('colorImages')) continue;
+      for (const m of t.matchAll(/"(?:hiRes|large)"\s*:\s*"(https:\/\/m\.media-amazon\.com\/images\/I\/[^"\\]+)"/g)) found.push(m[1]);
+    }
+  }, null);
+  safe('image-thumbs', () => {
+    for (const img of doc.querySelectorAll('#altImages img')) {
+      const src = img.getAttribute('src');
+      if (src) found.push(bigger(src));
+    }
+  }, null);
+  const seen = new Set();
+  const out = [];
+  for (const u of found) {
+    if (!IMAGE_URL_RE.test(u)) continue;
+    const id = imageId(u);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(u);
+    if (out.length >= OCR_CONFIG.maxImages) break;
+  }
+  return out;
+}
 /** Never throws for missing nodes. Returns PageFacts. */
-export function readPage(doc, pathname) {
+export function readPage(doc, pathname, search) {
   const facts = {
-    asin: asinFromPath(pathname),
+    asin: asinFromUrl('www.amazon.in', pathname || '', search || ''),
     titleText: '',
     bulletTexts: [],
+    claimSources: [],
+    imageUrls: [],
     ingredients: { text: '', source: null, truncated: false },
     nutritionTexts: [],
     meta: {},
@@ -90,20 +176,45 @@ export function readPage(doc, pathname) {
   safe('bullets', () => {
     let items = doc.querySelectorAll('#feature-bullets li');
     if (!items.length) items = doc.querySelectorAll('#featurebullets_feature_div li');
+    if (!items.length) items = doc.querySelectorAll('[data-feature-name="featurebullets"] li');
     facts.bulletTexts = [...items].slice(0, MAX_BULLETS).map((li) => clip(textOf(li, 3000), MAX_BULLET)).filter(Boolean);
   }, null);
   const sectionTexts = [];
+  const sectionByName = {};
   for (const [name, selectors] of SOURCES) {
     const text = safe(name, () => {
       const el = firstElement(doc, selectors);
       return el ? clip(textOf(el, MAX_SECTION_READ * 2), MAX_SECTION_READ) : '';
     }, '');
+    sectionByName[name] = text;
     if (text) sectionTexts.push(text);
     if (facts.ingredients.source) continue;
     const found = safe(name, () => extractIngredients(text), null);
     if (found) facts.ingredients = { text: found.text, source: name, truncated: found.truncated };
   }
+  const rows = safe('details', () => readDetailRows(doc), []);
+  if (!facts.ingredients.source) {
+    const row = rows.find((r) => /^ingredients?$/i.test(r.label));
+    if (row) {
+      const text = clip(row.value, MAX_INGREDIENTS);
+      if (text.length >= 3) facts.ingredients = { text, source: 'product-details', truncated: row.value.length > MAX_INGREDIENTS };
+    }
+  }
   facts.nutritionTexts = [...sectionTexts, ...facts.bulletTexts];
-  facts.meta = safe('meta', () => readMeta(doc), {});
+  facts.meta = metaFromRows(rows);
+  const cs = facts.claimSources;
+  if (facts.titleText) cs.push({ label: 'Title', kind: 'title', text: facts.titleText });
+  if (facts.bulletTexts.length) cs.push({ label: 'Bullets', kind: 'bullets', text: facts.bulletTexts.join('\n') });
+  for (const r of rows) {
+    const hit = CLAIM_LABELS.find(([rx]) => rx.test(r.label));
+    if (hit) cs.push({ label: 'Product details: ' + hit[1], kind: 'details', text: r.value });
+  }
+  const desc = stripNonClaimText(sectionByName['product-description']);
+  if (desc.trim()) cs.push({ label: 'Description', kind: 'description', text: desc });
+  const aplus = stripNonClaimText(sectionByName['aplus-text']);
+  if (aplus.trim()) cs.push({ label: 'A+ content', kind: 'aplus', text: aplus });
+  const imp = importantClaimText(sectionByName['important-information']);
+  if (imp.trim()) cs.push({ label: 'Important information', kind: 'important', text: imp });
+  facts.imageUrls = safe('images', () => readImageUrls(doc), []);
   return facts;
 }

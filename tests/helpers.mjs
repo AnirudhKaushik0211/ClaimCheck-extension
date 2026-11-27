@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom';
+import { after } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -9,8 +10,13 @@ export const syntheticHtml = (name) => readFileSync(join(ROOT, 'tests/fixtures/s
 export const CONTENT_JS = () => readFileSync(join(ROOT, 'extension/content.js'), 'utf8');
 export const OPTIONS_JS = () => readFileSync(join(ROOT, 'extension/options.js'), 'utf8');
 
+// The content script keeps a URL watcher running; windows are closed at the end of each test file so the process can exit.
+const opened = [];
+after(() => { for (const w of opened) { try { w.close(); } catch { /* already closed */ } } });
 export function dom(html, url = 'https://www.amazon.in/dp/B000000000') {
-  return new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true });
+  const d = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true });
+  opened.push(d.window);
+  return d;
 }
 
 /** Adds a feature bullet. Used for "claim injected" test cases. */

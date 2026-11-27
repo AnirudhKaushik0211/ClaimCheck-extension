@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.1.0","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
+const BUILD_INFO = Object.freeze({"version":"0.2.0","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
 // ---- text ----
 // Text helpers. Pure functions; page text is untrusted and only ever handled as strings.
 
@@ -59,6 +59,7 @@ const KNOWN_CLAIMS = ['no-added-sugar', 'no-preservatives', 'high-protein', 'pro
   'gluten-free', 'lactose-free', 'probiotic', 'low-gi', 'omega-3', 'dha', 'cholesterol'];
 const KNOWN_TIERS = ['mismatch', 'note', 'info', 'cannot-check', 'none'];
 const NOTE_MAX = 280;
+const MAX_SOURCES = 6;
 
 function clean(s, n) {
   // eslint-disable-next-line no-control-regex
@@ -73,13 +74,15 @@ function originAndPath(url) {
 function makeRecord(state, form, info) {
   const r = state.result;
   return {
-    schema: 1,
+    schema: 2,
     id: globalThis.crypto.randomUUID(),
     ts: new Date().toISOString(),
     asin: clean(state.asin, 10),
     pageUrl: originAndPath(state.pageUrl),
     claim: r.claim,
     claimPhrase: clean(r.claimPhrase, 60),
+    claimSources: (r.claimSources || []).slice(0, MAX_SOURCES).map((s) => clean(s, 40)),
+    viaOcr: Boolean(r.viaOcr),
     tier: r.tier,
     terms: (r.terms || []).slice(0, 10).map((t) => clean(t.text, 60)),
     reason: form.reason,
@@ -93,19 +96,21 @@ function makeRecord(state, form, info) {
 
 /** Returns the record coerced to the schema, or null when it cannot be trusted. */
 function validateRecord(obj) {
-  if (!obj || typeof obj !== 'object' || obj.schema !== 1) return null;
+  if (!obj || typeof obj !== 'object' || (obj.schema !== 1 && obj.schema !== 2)) return null;
   if (typeof obj.id !== 'string' || !obj.id) return null;
   if (typeof obj.ts !== 'string' || Number.isNaN(Date.parse(obj.ts))) return null;
   if (!KNOWN_CLAIMS.includes(obj.claim)) return null;
   if (!Object.prototype.hasOwnProperty.call(REASONS, obj.reason)) return null;
   return {
-    schema: 1,
+    schema: 2,
     id: clean(obj.id, 64),
     ts: obj.ts,
     asin: clean(obj.asin, 10),
     pageUrl: clean(obj.pageUrl, 200),
     claim: obj.claim,
     claimPhrase: clean(obj.claimPhrase, 60),
+    claimSources: Array.isArray(obj.claimSources) ? obj.claimSources.slice(0, MAX_SOURCES).map((s) => clean(s, 40)) : [],
+    viaOcr: obj.viaOcr === true,
     tier: KNOWN_TIERS.includes(obj.tier) ? obj.tier : 'none',
     terms: Array.isArray(obj.terms) ? obj.terms.slice(0, 10).map((t) => clean(t, 60)) : [],
     reason: obj.reason,
@@ -117,10 +122,11 @@ function validateRecord(obj) {
   };
 }
 
+
 // ---- options ----
 // Options page logic: list saved feedback, delete, export as JSON. Everything stays in chrome.storage.local.
 
-const EXPORT_SCHEMA = 'claimcheck-feedback/1';
+const EXPORT_SCHEMA = 'claimcheck-feedback/2';
 
 function buildExport(records, unreadable, info, now = new Date()) {
   return {
@@ -212,6 +218,17 @@ function initOptions(info) {
     URL.revokeObjectURL(url);
   }
 
+  // Auto-read defaults on, Auto-compare defaults off. Each box saves only its own key.
+  for (const [id, key, dflt] of [['autoRead', 'autoRead', true], ['autoCompare', 'autoCompare', false]]) {
+    const box = $(id);
+    if (!box) continue;
+    const a = area();
+    const read = async () => { try { return ((await a.get('settings')).settings) || {}; } catch (e) { return {}; } };
+    if (a) a.get('settings').then((s) => { const v = ((s && s.settings) || {})[key]; box.checked = dflt ? v !== false : v === true; }, (e) => console.warn('[ClaimCheck] settings not read:', e && e.name));
+    box.addEventListener('change', async () => {
+      try { await area().set({ settings: { ...(await read()), [key]: box.checked } }); setMsg(''); } catch (e) { setMsg('Could not save the setting.'); }
+    });
+  }
   $('export').addEventListener('click', download);
   $('retry').addEventListener('click', load);
   $('clear').addEventListener('click', async () => {
@@ -220,6 +237,8 @@ function initOptions(info) {
   });
   return load();
 }
+
+
 
 initOptions(BUILD_INFO);
 })();

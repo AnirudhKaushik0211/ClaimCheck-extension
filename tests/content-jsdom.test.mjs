@@ -73,7 +73,7 @@ test('B0SYNTH002 synthetic page ("No Refined Sugar" and "Lactose Free" in the ti
   const r = runContent(amazonHtml('B0SYNTH002'), pageUrl('B0SYNTH002'));
   assert.equal(pill(r.shadow).textContent, 'ClaimCheck: cannot check');
   assert.equal(r.shadow.querySelectorAll('.block.mismatch').length, 0);
-  assert.deepEqual(msgs(r.shadow), ['Cannot check from label text: lactose must not exceed 0.1 per cent., a lab test.']);
+  assert.deepEqual(msgs(r.shadow), ['Cannot check: nutrition not on page', 'Cannot check from label text: lactose must not exceed 0.1 per cent., a lab test.']);
   assert.ok(!/refined/i.test(msgs(r.shadow).join(' ')));
 });
 test('B0SYNTH002 with "No Added Sugar" injected: mismatch on date paste', () => {
@@ -152,7 +152,7 @@ test('Wrong flag? saves a record under fb:<uuid> in chrome.storage.local, built 
   assert.equal(keys.length, 1);
   assert.match(keys[0], /^fb:[0-9a-f-]{36}$/);
   const rec = chrome.store[keys[0]];
-  assert.deepEqual([rec.schema, rec.asin, rec.claim, rec.tier, rec.reason, rec.note], [1, 'B0SYNTH001', 'no-added-sugar', 'mismatch', 'ingredient-not-covered', 'jaggery is allowed here']);
+  assert.deepEqual([rec.schema, rec.asin, rec.claim, rec.tier, rec.reason, rec.note], [2, 'B0SYNTH001', 'no-added-sugar', 'mismatch', 'ingredient-not-covered', 'jaggery is allowed here']);
   assert.equal(rec.pageUrl, 'https://www.amazon.in/dp/B0SYNTH001');
   assert.ok(rec.terms.includes('Jaggery'));
   assert.ok(r.shadow.textContent.includes('Saved on this device.'));

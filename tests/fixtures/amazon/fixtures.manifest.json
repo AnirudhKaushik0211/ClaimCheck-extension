@@ -1,12 +1,12 @@
 {
-  "note": "All fixtures are SYNTHETIC: invented products, brands and ASINs, written by scripts/make-fixtures.mjs to mimic the Amazon.in page sections the extension reads. Expected results were written by hand from reading each fixture's ingredient text and applying off-claims docs/RULES.md (rules version 2c405782...). They were not copied from the code's output. A 'term' list is compared as a set, lower case. Cases marked claim injected / nutrition injected add text to a copy of the fixture in memory; the fixture file is not changed.",
+  "note": "0.2.0: claims are read from the whole page, so a description that says 'Rich in Protein' or 'high in protein' also yields a High protein result. All fixtures are SYNTHETIC: invented products, brands and ASINs, written by scripts/make-fixtures.mjs to mimic the Amazon.in page sections the extension reads. Expected results were written by hand from reading each fixture's ingredient text and applying off-claims docs/RULES.md (rules version 2c405782...). They were not copied from the code's output. A 'term' list is compared as a set, lower case. Cases marked claim injected / nutrition injected add text to a copy of the fixture in memory; the fixture file is not changed.",
   "fixtures": {
     "B0SYNTH001": {
       "mode": "synthetic", "claimTextSource": "injected",
       "title": "Sunrise Foods Wholegrain Breakfast Muesli ... 700g", "netQuantity": "700.0 Grams",
       "cases": [
-        { "name": "no claim in the title; a bullet says 'gluten free', which cannot be checked from text", "injectClaims": [], "expect": [{ "claim": "gluten-free", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }] },
-        { "name": "claim injected: No Added Sugar (date syrup and jaggery are added sugars; raisins and cranberries are whole fruit, not flagged)", "injectClaims": ["No Added Sugar"], "ignoreClaims": ["gluten-free"],
+        { "name": "no claim in the title; a bullet says 'gluten free', which cannot be checked from text", "injectClaims": [], "expect": [{ "claim": "gluten-free", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }, { "claim": "high-protein", "tier": "cannot-check", "reason": "nutrition-basis-unclear", "terms": [] }] },
+        { "name": "claim injected: No Added Sugar (date syrup and jaggery are added sugars; raisins and cranberries are whole fruit, not flagged)", "injectClaims": ["No Added Sugar"], "ignoreClaims": ["gluten-free", "high-protein"],
           "expect": [
             { "claim": "no-added-sugar", "tier": "mismatch", "terms": ["date syrup", "jaggery", "sugar"] }
           ] },
@@ -18,8 +18,8 @@
       "mode": "synthetic", "claimTextSource": "synthetic (refined-sugar claim) and injected (added-sugar claim)",
       "title": "Orchard Bites Dry Fruit Bites ... No Refined Sugar ... 160g", "netQuantity": "160.0 Grams",
       "cases": [
-        { "name": "'No Refined Sugar' is never a mismatch and shows nothing; 'Lactose Free' in the title cannot be checked from text", "injectClaims": [], "expect": [{ "claim": "lactose-free", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }] },
-        { "name": "claim injected: No Added Sugar (date paste substitutes for sugar; whole raisins are not flagged)", "injectClaims": ["No Added Sugar"], "ignoreClaims": ["lactose-free"],
+        { "name": "'No Refined Sugar' is never a mismatch and shows nothing; 'Lactose Free' in the title cannot be checked from text", "injectClaims": [], "expect": [{ "claim": "lactose-free", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }, { "claim": "high-protein", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] }] },
+        { "name": "claim injected: No Added Sugar (date paste substitutes for sugar; whole raisins are not flagged)", "injectClaims": ["No Added Sugar"], "ignoreClaims": ["lactose-free", "high-protein"],
           "expect": [
             { "claim": "no-added-sugar", "tier": "mismatch", "terms": ["date paste"] }
           ] }

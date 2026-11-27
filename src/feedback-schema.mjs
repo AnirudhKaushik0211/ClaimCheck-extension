@@ -14,6 +14,7 @@ const KNOWN_CLAIMS = ['no-added-sugar', 'no-preservatives', 'high-protein', 'pro
   'gluten-free', 'lactose-free', 'probiotic', 'low-gi', 'omega-3', 'dha', 'cholesterol'];
 const KNOWN_TIERS = ['mismatch', 'note', 'info', 'cannot-check', 'none'];
 const NOTE_MAX = 280;
+const MAX_SOURCES = 6;
 
 function clean(s, n) {
   // eslint-disable-next-line no-control-regex
@@ -28,13 +29,15 @@ function originAndPath(url) {
 export function makeRecord(state, form, info) {
   const r = state.result;
   return {
-    schema: 1,
+    schema: 2,
     id: globalThis.crypto.randomUUID(),
     ts: new Date().toISOString(),
     asin: clean(state.asin, 10),
     pageUrl: originAndPath(state.pageUrl),
     claim: r.claim,
     claimPhrase: clean(r.claimPhrase, 60),
+    claimSources: (r.claimSources || []).slice(0, MAX_SOURCES).map((s) => clean(s, 40)),
+    viaOcr: Boolean(r.viaOcr),
     tier: r.tier,
     terms: (r.terms || []).slice(0, 10).map((t) => clean(t.text, 60)),
     reason: form.reason,
@@ -48,19 +51,21 @@ export function makeRecord(state, form, info) {
 
 /** Returns the record coerced to the schema, or null when it cannot be trusted. */
 export function validateRecord(obj) {
-  if (!obj || typeof obj !== 'object' || obj.schema !== 1) return null;
+  if (!obj || typeof obj !== 'object' || (obj.schema !== 1 && obj.schema !== 2)) return null;
   if (typeof obj.id !== 'string' || !obj.id) return null;
   if (typeof obj.ts !== 'string' || Number.isNaN(Date.parse(obj.ts))) return null;
   if (!KNOWN_CLAIMS.includes(obj.claim)) return null;
   if (!Object.prototype.hasOwnProperty.call(REASONS, obj.reason)) return null;
   return {
-    schema: 1,
+    schema: 2,
     id: clean(obj.id, 64),
     ts: obj.ts,
     asin: clean(obj.asin, 10),
     pageUrl: clean(obj.pageUrl, 200),
     claim: obj.claim,
     claimPhrase: clean(obj.claimPhrase, 60),
+    claimSources: Array.isArray(obj.claimSources) ? obj.claimSources.slice(0, MAX_SOURCES).map((s) => clean(s, 40)) : [],
+    viaOcr: obj.viaOcr === true,
     tier: KNOWN_TIERS.includes(obj.tier) ? obj.tier : 'none',
     terms: Array.isArray(obj.terms) ? obj.terms.slice(0, 10).map((t) => clean(t, 60)) : [],
     reason: obj.reason,
@@ -71,3 +76,4 @@ export function validateRecord(obj) {
     rulesCommit: clean(obj.rulesCommit, 40)
   };
 }
+

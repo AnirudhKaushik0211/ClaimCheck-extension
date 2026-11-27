@@ -1,8 +1,9 @@
 // Turns page facts into results. This is the only place that maps rule tiers to user tiers.
 import { RULES, NUTRIENT_CLAIMS, CANNOT_CHECK_CLAIMS, checkProduct } from './vendor/rules.mjs';
-import { detectPageClaims, CLAIM_IDS } from './claims.mjs';
+import { detectPageClaims, detectClaimsFromSources, CLAIM_IDS } from './claims.mjs';
 import { parseNutrition, parseQuantity } from './nutrition.mjs';
 import { findRanges } from './highlight.mjs';
+import { OCR_CONFIG } from './ocr-config.mjs';
 
 const TIER_ORDER = { mismatch: 0, note: 1, info: 2, 'cannot-check': 3, none: 4 };
 const CLAIM_ORDER = CLAIM_IDS;
@@ -108,10 +109,13 @@ function evaluateLab(c, base) {
 }
 /** Returns Result[]. An empty array means: show nothing. */
 export function evaluate(facts) {
-  const claims = detectPageClaims(facts.titleText, facts.bulletTexts).filter((c) => c.claim !== 'no-refined-sugar');
+  const detected = facts.claimSources && facts.claimSources.length ? detectClaimsFromSources(facts.claimSources) : detectPageClaims(facts.titleText, facts.bulletTexts).map((c) => ({ ...c, sources: [c.source === 'title' ? 'Title' : 'Bullets'], confidence: 'stated-on-page' }));
+  const claims = detected.filter((c) => c.claim !== 'no-refined-sugar');
   const results = [];
   for (const c of claims) {
-    const base = { claim: c.claim, claimPhrase: c.phrase, claimSource: c.source, rule: RULES[c.claim], check: INGREDIENT_CLAIMS.has(c.claim) ? 'ingredients' : NUTRITION_CLAIMS.has(c.claim) ? 'nutrition' : 'lab' };
+    const check = INGREDIENT_CLAIMS.has(c.claim) ? 'ingredients' : NUTRITION_CLAIMS.has(c.claim) ? 'nutrition' : 'lab';
+    const viaOcr = c.confidence === 'from-image' || (check === 'ingredients' && facts.ingredients.source === 'ocr');
+    const base = { claim: c.claim, claimPhrase: c.phrase, claimSources: c.sources, confidence: c.confidence, viaOcr, rule: RULES[c.claim], check };
     try {
       let r;
       if (INGREDIENT_CLAIMS.has(c.claim)) r = evaluateTextClaim(c, facts, base);
@@ -123,6 +127,12 @@ export function evaluate(facts) {
       console.debug('[ClaimCheck] check failed', e && e.name);
       results.push(cannotCheck(base, 'read-error'));
     }
+  }
+  // Never report "no conflict" from OCR text that was read with low confidence.
+  const minConf = OCR_CONFIG.negativeClaimMinConfidence;
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i];
+    if (r.viaOcr && r.tier === 'none' && !(facts.ocrConfidence >= minConf)) results[i] = cannotCheck(r, 'ocr-low-confidence');
   }
   const claimRank = (r) => CLAIM_ORDER.indexOf(r.claim);
   return results.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || claimRank(a) - claimRank(b));

@@ -58,27 +58,59 @@ const PATTERNS = [
   ['cholesterol', [re(String.raw`\b${NM_FREE}[\s-]+cholesterol\b|\bcholesterol[\s-]*free\b|\blow[\s-]+(?:in\s+)?cholesterol\b`)]]
 ];
 export const CLAIM_IDS = PATTERNS.map(([id]) => id);
-function findClaimPhrase(text, patterns) {
+const NEGATION_RE = /\b(?:not|isn['\u2019]t|aren['\u2019]t|never)\b/i;
+const COMPARISON_RE = /\b(?:unlike|compared\s+(?:to|with)|than|versus|vs\.?|instead\s+of|as\s+opposed\s+to|other\s+brands?|regular|ordinary)\b/i;
+const DISCLAIMER_RE = /\b(?:disclaimer|may\s+contain|actual\s+product|images?\s+(?:shown|for\s+illustration)|we\s+strive|also\s+available|available\s+in|variants?)\b/i;
+const HEALTH_RE = /\b(?:help(?:s|ing)?|maintain|support|promote|manage|reduc(?:e|es|ing)|lower(?:s|ing)?|control)\b/i;
+const HEALTH_GUARDED = new Set(['cholesterol', 'low-energy', 'low-fat', 'low-saturated-fat', 'low-sugar', 'low-sodium', 'very-low-sodium', 'low-gi']);
+const NEGATION_WINDOW = 20;
+const HEALTH_WINDOW = 25;
+const PHRASE_MAX = 60;
+const PRIORITY_STATED = new Set(['title', 'bullets', 'details']);
+function clauses(text) {
+  return String(text || '').normalize('NFKC').split(/(?<=[.;!?\n|\u2022])(?!\d)/).map((c) => c.trim()).filter(Boolean);
+}
+function findInClause(claim, clause, patterns) {
+  if (clause.endsWith('?') || DISCLAIMER_RE.test(clause)) return null;
   for (const rx of patterns) {
-    const m = rx.exec(text);
-    if (!m) continue;
-    const before = text.slice(Math.max(0, m.index - 12), m.index);
-    if (/\b(?:not|isn['\u2019]t)\b/i.test(before)) continue;
-    return m[0].slice(0, 60);
+    const g = new RegExp(rx.source, rx.flags.replace('g', '') + 'g');
+    for (const m of clause.matchAll(g)) {
+      const before = clause.slice(0, m.index);
+      if (NEGATION_RE.test(before.slice(-NEGATION_WINDOW)) || COMPARISON_RE.test(before)) continue;
+      if (HEALTH_GUARDED.has(claim) && HEALTH_RE.test(before.slice(-HEALTH_WINDOW))) continue;
+      return m[0].slice(0, PHRASE_MAX);
+    }
   }
   return null;
 }
-/** One entry per claim. The title is preferred, then the first bullet that has it. */
-export function detectPageClaims(titleText, bulletTexts) {
-  const sources = [['title', titleText]];
-  (bulletTexts || []).forEach((b, i) => sources.push(['bullet ' + (i + 1), b]));
+/**
+ * sources: [{label, kind, text}] in priority order. One entry per claim:
+ * { claim, phrase, sources: [labels], confidence: 'stated-on-page' | 'stated-in-description' | 'from-image' }.
+ */
+export function detectClaimsFromSources(sources) {
+  const prepared = (sources || []).filter((s) => s && typeof s.text === 'string' && s.text).map((s) => ({ ...s, parts: clauses(s.text) }));
   const out = [];
   for (const [claim, patterns] of PATTERNS) {
-    for (const [source, raw] of sources) {
-      if (typeof raw !== 'string' || !raw) continue;
-      const phrase = findClaimPhrase(raw.normalize('NFKC'), patterns);
-      if (phrase) { out.push({ claim, phrase, source }); break; }
+    let phrase = null;
+    const labels = [];
+    const kinds = [];
+    for (const s of prepared) {
+      let hit = null;
+      for (const c of s.parts) { hit = findInClause(claim, c, patterns); if (hit) break; }
+      if (!hit) continue;
+      if (!phrase) phrase = hit;
+      if (!labels.includes(s.label)) labels.push(s.label);
+      kinds.push(s.kind);
     }
+    if (!phrase) continue;
+    const confidence = kinds.some((k) => PRIORITY_STATED.has(k)) ? 'stated-on-page' : kinds.some((k) => k !== 'ocr') ? 'stated-in-description' : 'from-image';
+    out.push({ claim, phrase, sources: labels, confidence });
   }
   return out;
+}
+/** One entry per claim from the title and bullets. Kept for callers that only have those two. */
+export function detectPageClaims(titleText, bulletTexts) {
+  const sources = [{ label: 'title', kind: 'title', text: titleText }];
+  (bulletTexts || []).forEach((b, i) => sources.push({ label: 'bullet ' + (i + 1), kind: 'bullets', text: b }));
+  return detectClaimsFromSources(sources).map((c) => ({ claim: c.claim, phrase: c.phrase, source: c.sources[0] }));
 }

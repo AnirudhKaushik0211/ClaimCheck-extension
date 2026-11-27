@@ -1,6 +1,6 @@
 {
   "name": "claimcheck-extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Local-only browser extension: checks food claims against ingredients on Amazon.in product pages.",
   "type": "module",
@@ -11,11 +11,13 @@
     "fixtures": "node scripts/make-fixtures.mjs",
     "pretest": "node scripts/build.mjs",
     "test": "node --test \"tests/*.test.mjs\"",
-    "test:e2e": "node --test \"tests/e2e/*.e2e.mjs\""
+    "test:e2e": "node --test \"tests/e2e/*.e2e.mjs\"",
+    "vendor-ocr": "node scripts/vendor-ocr.mjs"
   },
   "devDependencies": {
     "jsdom": "^31.0.1",
-    "playwright-core": "^1.65.1"
+    "playwright-core": "^1.65.1",
+    "tesseract.js": "7.0.0",
+    "tesseract.js-core": "7.0.0"
   }
 }
-

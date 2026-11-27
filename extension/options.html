@@ -6,7 +6,13 @@
 <link rel="stylesheet" href="options.css">
 </head>
 <body>
-<h1>ClaimCheck feedback</h1>
+<h1>ClaimCheck</h1>
+<h2>Settings</h2>
+<p><label><input type="checkbox" id="autoRead" checked> Auto-read pack images</label></p>
+<p>When a claim is found and the page has no ingredients text, ClaimCheck downloads the product's own images from Amazon's image server and reads them on your computer. Nothing is sent anywhere else.</p>
+<p><label><input type="checkbox" id="autoCompare"> Auto-compare with pack</label></p>
+<p>Off by default. When the page already lists ingredients, ClaimCheck compares them with the pack image only when you click Compare with pack. Turn this on to do it automatically, which downloads up to 6 product images on each page with a claim.</p>
+<h2>Feedback</h2>
 <p>Stored only in this browser. Nothing is sent anywhere.</p>
 <p>
   <button type="button" id="export" disabled>Export JSON</button>

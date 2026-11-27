@@ -1,7 +1,7 @@
 // Options page logic: list saved feedback, delete, export as JSON. Everything stays in chrome.storage.local.
 import { KEY_PREFIX, REASONS, validateRecord } from './feedback-schema.mjs';
 
-const EXPORT_SCHEMA = 'claimcheck-feedback/1';
+const EXPORT_SCHEMA = 'claimcheck-feedback/2';
 
 export function buildExport(records, unreadable, info, now = new Date()) {
   return {
@@ -93,6 +93,17 @@ export function initOptions(info) {
     URL.revokeObjectURL(url);
   }
 
+  // Auto-read defaults on, Auto-compare defaults off. Each box saves only its own key.
+  for (const [id, key, dflt] of [['autoRead', 'autoRead', true], ['autoCompare', 'autoCompare', false]]) {
+    const box = $(id);
+    if (!box) continue;
+    const a = area();
+    const read = async () => { try { return ((await a.get('settings')).settings) || {}; } catch (e) { return {}; } };
+    if (a) a.get('settings').then((s) => { const v = ((s && s.settings) || {})[key]; box.checked = dflt ? v !== false : v === true; }, (e) => console.warn('[ClaimCheck] settings not read:', e && e.name));
+    box.addEventListener('change', async () => {
+      try { await area().set({ settings: { ...(await read()), [key]: box.checked } }); setMsg(''); } catch (e) { setMsg('Could not save the setting.'); }
+    });
+  }
   $('export').addEventListener('click', download);
   $('retry').addEventListener('click', load);
   $('clear').addEventListener('click', async () => {
@@ -101,3 +112,5 @@ export function initOptions(info) {
   });
   return load();
 }
+
+
