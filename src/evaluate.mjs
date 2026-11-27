@@ -1,6 +1,6 @@
 // Turns page facts into results. This is the only place that maps rule tiers to user tiers.
-import { RULES, NUTRIENT_CLAIMS, CANNOT_CHECK_CLAIMS, checkProduct, checkNutrientClaim } from './vendor/rules.mjs';
-import { detectPageClaims, detectClaimsFromSources, CLAIM_IDS } from './claims.mjs';
+import { RULES, NUTRIENT_CLAIMS, CANNOT_CHECK_CLAIMS, checkProduct, checkNutrientClaim, naturalKind } from './vendor/rules.mjs';
+import { detectPageClaims, detectClaimsFromSources, CLAIM_IDS, FAMILY_CLAIM_IDS } from './claims.mjs';
 import { parseNutrition, parseQuantity } from './nutrition.mjs';
 import { findRanges } from './highlight.mjs';
 import { OCR_CONFIG } from './ocr-config.mjs';
@@ -11,7 +11,11 @@ const CLAIM_ORDER = CLAIM_IDS;
 // image), or cannot be checked from text.
 const INGREDIENT_CLAIMS = new Set(['no-added-sugar', 'no-preservatives', 'no-added-salt']);
 const NUTRITION_CLAIMS = new Set([...Object.keys(NUTRIENT_CLAIMS), 'high-protein', 'protein-source', 'cholesterol']);
-const FLAG_TIERS = new Set(['added-sugar', 'preservative', 'added-salt', 'salty-ingredient', 'salt-substitute', 'below-threshold', 'above-threshold']);
+// Claim families (0.3.0): judged from the ingredient and label text; their flags are shown as an "apparent inconsistency".
+const FAMILY_CLAIMS = new Set(FAMILY_CLAIM_IDS);
+const FAMILY_INGREDIENT_CLAIMS = new Set(['vegan', 'natural', 'pure', 'fresh']);
+const FLAG_TIERS = new Set(['added-sugar', 'preservative', 'added-salt', 'salty-ingredient', 'salt-substitute', 'below-threshold', 'above-threshold',
+  'animal-derived', 'composite-natural', 'synthetic-ingredient', 'barred-phrase', 'compound-pure']);
 // Schedule I item 3. The shared rules hold cholesterol as a lab-only claim; on Amazon a declared value (page or pack) can be
 // compared with the limit through the shared nutrient check. Only the cholesterol value is checked.
 const CHOLESTEROL_SPECS = {
@@ -145,6 +149,51 @@ function evaluateNutrition(c, facts, base) {
   if (infos.length) out.push({ ...base, tier: 'info', terms: infos });
   return out;
 }
+/**
+ * Vegan, natural, pure, fresh, traditional/original/authentic/genuine/real, and organic. The wording of these results is
+ * "apparent inconsistency" (base.wording). Organic is never a mismatch, whatever the rules return.
+ */
+function evaluateFamily(c, facts, base) {
+  if (c.claim === 'natural' && ['conditional', 'skip'].includes(naturalKind(c.phrase))) return [];
+  const wb = { ...base, wording: 'apparent' };
+  const claimSources = facts.claimSources || [];
+  const product = {
+    code: facts.asin || '', claims: [c.claim], ingredients_text: facts.ingredients.text || '', claim_phrase: c.phrase,
+    brand: facts.brand || '',
+    texts: claimSources.length ? claimSources.filter((s) => s.kind !== 'ocr').map((s) => s.text) : [facts.titleText || '', ...(facts.bulletTexts || [])], product_name: facts.titleText || '',
+    ocr_text: claimSources.filter((s) => s.kind === 'ocr').map((s) => s.text).join('\n')
+  };
+  const findings = checkProduct(product);
+  const out = [];
+  if (c.claim === 'organic') {
+    const f = findings[0];
+    return [cannotCheck(wb, 'rule-note', { text: f.term, ...(f.mark ? { mark: f.mark } : {}) })];
+  }
+  const groups = { mismatch: [], note: [] };
+  const cannot = [];
+  const seen = new Set();
+  for (const f of findings) {
+    if (f.tier === 'cannot-check') { cannot.push(f); continue; }
+    const tier = userTier(f.tier);
+    if (tier === 'info') continue;
+    const key = tier + '|' + f.term.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    groups[tier].push({ text: f.term, kind: f.kind || f.tier });
+  }
+  // "plant-based" is not a term in the Vegan Foods Regulations, so it can never be more than a note
+  if (c.claim === 'vegan' && /^plant/i.test(c.phrase || '') && groups.mismatch.length) {
+    groups.note.unshift(...groups.mismatch.map((t) => ({ text: `ingredients list ${t.text}; "plant-based" is not a term the Vegan Foods Regulations define`, kind: 'plant-based' })));
+    groups.mismatch = [];
+  }
+  const missing = cannot.find((f) => f.kind === 'no-ingredients');
+  if (groups.mismatch.length) out.push({ ...wb, tier: 'mismatch', terms: groups.mismatch });
+  if (groups.note.length) out.push({ ...wb, tier: 'note', terms: [], detail: { text: groups.note.map((t) => t.text).join('; ') } });
+  if (missing && !groups.mismatch.length && !groups.note.length) out.push(cannotCheck(wb, 'no-ingredients'));
+  else if (!missing && !groups.mismatch.length && !groups.note.length && !cannot.some((f) => f.kind === 'provenance')) out.push({ ...wb, tier: 'none', terms: [] });
+  for (const f of cannot) if (f.kind !== 'no-ingredients') out.push(cannotCheck(wb, 'rule-note', { text: f.term }));
+  return out;
+}
 function evaluateLab(c, base) {
   const [f] = checkProduct({ code: '', claims: [c.claim] });
   return [cannotCheck(base, 'needs-lab', { text: pageWording(f.term) })];
@@ -155,7 +204,7 @@ export function evaluate(facts) {
   const claims = detected.filter((c) => c.claim !== 'no-refined-sugar');
   const results = [];
   for (const c of claims) {
-    const check = INGREDIENT_CLAIMS.has(c.claim) ? 'ingredients' : NUTRITION_CLAIMS.has(c.claim) ? 'nutrition' : 'lab';
+    const check = INGREDIENT_CLAIMS.has(c.claim) || FAMILY_INGREDIENT_CLAIMS.has(c.claim) ? 'ingredients' : NUTRITION_CLAIMS.has(c.claim) ? 'nutrition' : FAMILY_CLAIMS.has(c.claim) ? 'text' : 'lab';
     const viaOcr = c.confidence === 'from-image' || (check === 'ingredients' && facts.ingredients.source === 'ocr');
     const rule = c.claim === 'cholesterol' ? CHOLESTEROL_RULE : RULES[c.claim];
     const base = { claim: c.claim, claimPhrase: c.phrase, claimSources: c.sources, confidence: c.confidence, viaOcr, rule, check };
@@ -163,6 +212,7 @@ export function evaluate(facts) {
       let r;
       if (INGREDIENT_CLAIMS.has(c.claim)) r = evaluateTextClaim(c, facts, base);
       else if (NUTRITION_CLAIMS.has(c.claim)) r = evaluateNutrition(c, facts, base);
+      else if (FAMILY_CLAIMS.has(c.claim)) r = evaluateFamily(c, facts, base);
       else if (CANNOT_CHECK_CLAIMS[c.claim]) r = evaluateLab(c, base);
       else continue;
       results.push(...r);

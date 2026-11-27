@@ -1,10 +1,10 @@
 {
   "source": "off-claims",
   "file": "src/rules.mjs",
-  "repoHead": "200eeeeff2af04076e901979cfae988febf5748a",
-  "fileLastCommit": "ebe7fbafe0fbb04ab7301d08587400a93895c03b",
-  "sha256": "2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929",
-  "bytes": 45910,
-  "syncedAt": "2026-11-27T09:16:00.211Z",
+  "repoHead": "5eadd263ff581034a6392aa655d5a4e1b9baa108",
+  "fileLastCommit": "5eadd263ff581034a6392aa655d5a4e1b9baa108",
+  "sha256": "c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931",
+  "bytes": 69719,
+  "syncedAt": "2026-11-27T13:50:29.202Z",
   "dirty": false
 }

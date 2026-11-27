@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.2.1","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
+const BUILD_INFO = Object.freeze({"version":"0.3.0","rulesCommit":"5eadd263ff581034a6392aa655d5a4e1b9baa108","rulesSha256":"c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931"});
 // ---- text ----
 // Text helpers. Pure functions; page text is untrusted and only ever handled as strings.
 
@@ -56,7 +56,8 @@ const REASONS = {
 const KNOWN_CLAIMS = ['no-added-sugar', 'no-preservatives', 'high-protein', 'protein-source', 'no-added-salt',
   'low-energy', 'energy-free', 'low-fat', 'fat-free', 'low-saturated-fat', 'saturated-fat-free', 'trans-fat-free', 'low-sugar', 'sugar-free',
   'low-sodium', 'very-low-sodium', 'sodium-free', 'fibre-source', 'high-fibre',
-  'gluten-free', 'lactose-free', 'probiotic', 'low-gi', 'omega-3', 'dha', 'cholesterol'];
+  'gluten-free', 'lactose-free', 'probiotic', 'low-gi', 'omega-3', 'dha', 'cholesterol',
+  'vegan', 'natural', 'pure', 'fresh', 'provenance-words', 'organic'];
 const KNOWN_TIERS = ['mismatch', 'note', 'info', 'cannot-check', 'none'];
 const NOTE_MAX = 280;
 const MAX_SOURCES = 6;

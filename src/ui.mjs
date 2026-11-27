@@ -52,7 +52,8 @@ export const STRINGS = {
   onPack: 'On the pack image, not in the page text:',
   onPage: 'In the page text, not on the pack image:',
   packDiffer: 'Page and pack ingredients differ (read by OCR — check the photo)',
-  openImage: 'Open the pack image'
+  openImage: 'Open the pack image',
+  organicLogo: "FSSAI's organic logo (Jaivik Bharat) is optional on the pack and is not verified here."
 };
 
 const REASON_TEXT = {
@@ -153,8 +154,25 @@ function termParts(terms, withKind) {
   return parts;
 }
 
+const APPARENT_NONE = {
+  vegan: 'No animal-derived ingredient found in the page text.',
+  natural: 'The ingredient list is consistent with this wording.',
+  pure: 'The ingredient list is consistent with this wording.',
+  fresh: 'The ingredient list does not suggest processing.'
+};
+const APPARENT_EXPLAIN = 'This may have an explanation, such as a different variant or a vegan or natural version of the product.';
+/** Wording for the claim families (vegan, natural, pure, fresh): an apparent inconsistency, never an accusation. */
+function apparentSentence(r, q) {
+  if (r.tier === 'mismatch') {
+    if (r.terms.every((t) => t.kind === 'animal')) return [`Apparent inconsistency: ${q}, ingredients list `, ...termParts(r.terms, false), `. ${APPARENT_EXPLAIN} ${STRINGS.checkPhoto}`];
+    return [`Apparent inconsistency: ${q}; ${r.terms.map((t) => t.text).join('; ')}. ${APPARENT_EXPLAIN} ${STRINGS.checkPhoto}`];
+  }
+  if (r.tier === 'none') return [`No conflict found: ${q}. ${APPARENT_NONE[r.claim] || 'Nothing in the page text conflicts with it.'} Text only; the pack photo is the reference.`];
+  return null;
+}
 export function resultSentence(r) {
   const q = `label says '${r.claimPhrase}'`;
+  if (r.wording === 'apparent') { const s = apparentSentence(r, q); if (s) return s; }
   const mm = r.viaOcr ? 'Possible mismatch (from image)' : 'Possible mismatch';
   const kind = r.detail && r.detail.kind;
   const disclaimer = DISCLAIMER_TEXT[kind] ? ' ' + DISCLAIMER_TEXT[kind] : '';
@@ -231,6 +249,10 @@ function buildBlock(doc, r, ctx, facts, uid, withRule) {
   if (r.fromPack) {
     for (const x of r.fromPack.rows || []) body.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.packRead} "${x.text}" (gallery image ${r.fromPack.imageIndex})` }));
     if (act.openImage) body.appendChild(button(doc, STRINGS.openImage, () => act.openImage(r.fromPack.imageIndex)));
+  }
+  if (r.claim === 'organic') {
+    body.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.organicLogo }));
+    if (r.detail && r.detail.mark) body.appendChild(el(doc, 'p', { cls: 'small', text: `Pack image shows "${r.detail.mark}" (read by OCR; logo itself not verified).` }));
   }
   if (r.detail && r.detail.kind === 'disclaimer-pack' && r.detail.imageIndex) {
     body.appendChild(el(doc, 'p', { cls: 'small', text: `Read from gallery image ${r.detail.imageIndex}.` }));

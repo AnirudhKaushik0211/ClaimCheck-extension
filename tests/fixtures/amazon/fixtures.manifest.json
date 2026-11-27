@@ -5,12 +5,12 @@
       "mode": "synthetic", "claimTextSource": "injected",
       "title": "Sunrise Foods Wholegrain Breakfast Muesli ... 700g", "netQuantity": "700.0 Grams",
       "cases": [
-        { "name": "no claim in the title; a bullet says 'gluten free', which cannot be checked from text", "injectClaims": [], "expect": [{ "claim": "gluten-free", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }, { "claim": "high-protein", "tier": "cannot-check", "reason": "nutrition-basis-unclear", "terms": [] }] },
-        { "name": "claim injected: No Added Sugar (date syrup and jaggery are added sugars; raisins and cranberries are whole fruit, not flagged)", "injectClaims": ["No Added Sugar"], "ignoreClaims": ["gluten-free", "high-protein"],
+        { "name": "no claim in the title; a bullet says 'gluten free', which cannot be checked from text", "injectClaims": [], "expect": [{ "claim": "gluten-free", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }, { "claim": "high-protein", "tier": "cannot-check", "reason": "nutrition-basis-unclear", "terms": [] }, { "claim": "natural", "tier": "none", "terms": [] }] },
+        { "name": "claim injected: No Added Sugar (date syrup and jaggery are added sugars; raisins and cranberries are whole fruit, not flagged)", "injectClaims": ["No Added Sugar"], "ignoreClaims": ["gluten-free", "high-protein", "natural"],
           "expect": [
             { "claim": "no-added-sugar", "tier": "mismatch", "terms": ["date syrup", "jaggery", "sugar"] }
           ] },
-        { "name": "claim injected: High Protein; the text says protein 6.0 g per serving", "injectClaims": ["High Protein"], "ignoreClaims": ["gluten-free"],
+        { "name": "claim injected: High Protein; the text says protein 6.0 g per serving", "injectClaims": ["High Protein"], "ignoreClaims": ["gluten-free", "natural"],
           "expect": [{ "claim": "high-protein", "tier": "cannot-check", "reason": "nutrition-basis-unclear", "terms": [] }] }
       ]
     },
@@ -32,18 +32,19 @@
         { "name": "synthetic page", "injectClaims": [],
           "expect": [
             { "claim": "no-added-sugar", "tier": "mismatch", "terms": ["honey"] },
+            { "claim": "pure", "tier": "note", "terms": [] },
             { "claim": "high-fibre", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] },
             { "claim": "gluten-free", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }
           ] },
-        { "name": "claim injected: High Protein, no protein text on the page", "injectClaims": ["High Protein"], "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free"],
+        { "name": "claim injected: High Protein, no protein text on the page", "injectClaims": ["High Protein"], "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free", "pure"],
           "expect": [{ "claim": "high-protein", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] }] },
-        { "name": "claim and nutrition injected: 'Protein 11.6 G' with no basis", "injectClaims": ["High Protein"], "injectNutrition": "Protein 11.6 G", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free"],
+        { "name": "claim and nutrition injected: 'Protein 11.6 G' with no basis", "injectClaims": ["High Protein"], "injectNutrition": "Protein 11.6 G", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free", "pure"],
           "expect": [{ "claim": "high-protein", "tier": "cannot-check", "reason": "nutrition-basis-unclear", "terms": [] }] },
-        { "name": "claim and nutrition injected: 'Protein 11.6 G per 100 g' (clears 10.8 g, the 54 g reference, for a 200 g solid)", "injectClaims": ["High Protein"], "injectNutrition": "Protein 11.6 G per 100 g", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free"],
+        { "name": "claim and nutrition injected: 'Protein 11.6 G per 100 g' (clears 10.8 g, the 54 g reference, for a 200 g solid)", "injectClaims": ["High Protein"], "injectNutrition": "Protein 11.6 G per 100 g", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free", "pure"],
           "expect": [{ "claim": "high-protein", "tier": "none", "terms": [] }] },
-        { "name": "claim and nutrition injected: 'Protein 10 G per 100 g' (Borderline: passes at 9.2 g, fails 10.8 g)", "injectClaims": ["High Protein"], "injectNutrition": "Protein 10 G per 100 g", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free"],
+        { "name": "claim and nutrition injected: 'Protein 10 G per 100 g' (Borderline: passes at 9.2 g, fails 10.8 g)", "injectClaims": ["High Protein"], "injectNutrition": "Protein 10 G per 100 g", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free", "pure"],
           "expect": [{ "claim": "high-protein", "tier": "note", "terms": [], "detail": { "text": "Borderline: protein 10 g per 100 g passes at RDA 46 g (adult woman) but would fail at 54 g (adult man, needs 10.8 g)" } }] },
-        { "name": "claim and nutrition injected: 'Protein 8.9 G per 100 g' (under 9.2 g for a 200 g solid)", "injectClaims": ["High Protein"], "injectNutrition": "Protein 8.9 G per 100 g", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free"],
+        { "name": "claim and nutrition injected: 'Protein 8.9 G per 100 g' (under 9.2 g for a 200 g solid)", "injectClaims": ["High Protein"], "injectNutrition": "Protein 8.9 G per 100 g", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free", "pure"],
           "expect": [{ "claim": "high-protein", "tier": "mismatch", "terms": [], "detail": { "text": "protein 8.9 g per 100 g (needs 9.2 g), RDA 46 g" } }] }
       ]
     },

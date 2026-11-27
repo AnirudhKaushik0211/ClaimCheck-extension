@@ -1,6 +1,7 @@
 // Layer 2: the BUILT extension/content.js is evaluated inside a jsdom page and its Shadow DOM is inspected.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { amazonHtml, syntheticHtml, injectClaim, dom, runContent, makeChrome, pageUrl, CONTENT_JS } from './helpers.mjs';
 
 const withClaim = (asin, phrase) => {
@@ -12,6 +13,8 @@ const msgs = (shadow) => [...shadow.querySelectorAll('p.msg')].map((p) => p.text
 const pill = (shadow) => shadow.querySelector('button.pill');
 const marks = (el) => [...el.querySelectorAll('mark')].map((m) => m.textContent);
 
+// the footer shows the first 7 characters of the synced rules hash
+const RULES_SHA = JSON.parse(readFileSync(new URL('../src/vendor/rules.SOURCE.json', import.meta.url), 'utf8')).sha256;
 test('B0SYNTH001 (claim injected): possible mismatch sentence with highlighted words', () => {
   const r = runContent(withClaim('B0SYNTH001', 'No Added Sugar'), pageUrl('B0SYNTH001'));
   assert.ok(r.host, 'host exists');
@@ -68,7 +71,7 @@ test('nutrient claim mismatch and Cannot check render with the values or reason'
   assert.match(det.querySelector('summary').textContent, /source: Important information/);
   assert.ok(marks(det).includes('Jaggery'));
   // The footer names the public rules by the first 7 characters of the vendored rules file's sha256, not the private repo.
-  assert.equal(r.shadow.querySelector('p.foot').textContent, 'Text only. Not legal advice. Rules: ClaimCheck rules 2c40578.');
+  assert.equal(r.shadow.querySelector('p.foot').textContent, `Text only. Not legal advice. Rules: ClaimCheck rules ${RULES_SHA.slice(0, 7)}.`);
   assert.ok(!/off-claims|\bOFF\b|Open Food Facts/.test(r.shadow.textContent));
 });
 test('B0SYNTH002 synthetic page ("No Refined Sugar" and "Lactose Free" in the title): never a mismatch, "No Refined Sugar" shows nothing, lactose is Cannot check', () => {

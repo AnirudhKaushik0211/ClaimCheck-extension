@@ -11,7 +11,8 @@ export const REASONS = {
 const KNOWN_CLAIMS = ['no-added-sugar', 'no-preservatives', 'high-protein', 'protein-source', 'no-added-salt',
   'low-energy', 'energy-free', 'low-fat', 'fat-free', 'low-saturated-fat', 'saturated-fat-free', 'trans-fat-free', 'low-sugar', 'sugar-free',
   'low-sodium', 'very-low-sodium', 'sodium-free', 'fibre-source', 'high-fibre',
-  'gluten-free', 'lactose-free', 'probiotic', 'low-gi', 'omega-3', 'dha', 'cholesterol'];
+  'gluten-free', 'lactose-free', 'probiotic', 'low-gi', 'omega-3', 'dha', 'cholesterol',
+  'vegan', 'natural', 'pure', 'fresh', 'provenance-words', 'organic'];
 const KNOWN_TIERS = ['mismatch', 'note', 'info', 'cannot-check', 'none'];
 const NOTE_MAX = 280;
 const MAX_SOURCES = 6;

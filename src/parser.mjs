@@ -14,6 +14,7 @@ const STOP_RE = /\b(?:legal\s+disclaimer|product\s+description|safety\s+informat
 const MAX_SECTION_READ = 20000;
 const MAX_INGREDIENTS = 2500;
 const MAX_TITLE = 300;
+const MAX_BRAND = 80;
 const MAX_BULLET = 600;
 const MAX_BULLETS = 15;
 const MAX_DETAIL_ROWS = 60;
@@ -155,11 +156,19 @@ export function readImageUrls(doc) {
   }
   return out;
 }
+/** The brand name: the "Brand" details row, else the byline ("Visit the X Store", "Brand: X"). Empty when neither is found. */
+export function readBrand(doc, rows) {
+  const row = (rows || []).find((r) => /^brand(?:\s+name)?$/i.test(r.label));
+  const byline = doc.querySelector('#bylineInfo');
+  const raw = row ? row.value : byline ? textOf(byline, 300) : '';
+  return clip(String(raw || '').replace(/^\s*(?:visit\s+the\s+|brand\s*:\s*)/i, '').replace(/\s+store\s*$/i, '').replace(/\s+/g, ' ').trim(), MAX_BRAND);
+}
 /** Never throws for missing nodes. Returns PageFacts. */
 export function readPage(doc, pathname, search) {
   const facts = {
     asin: asinFromUrl('www.amazon.in', pathname || '', search || ''),
     titleText: '',
+    brand: '',
     bulletTexts: [],
     claimSources: [],
     imageUrls: [],
@@ -202,6 +211,7 @@ export function readPage(doc, pathname, search) {
   }
   facts.nutritionTexts = [...sectionTexts, ...facts.bulletTexts];
   facts.meta = metaFromRows(rows);
+  facts.brand = safe('brand', () => readBrand(doc, rows), '');
   const cs = facts.claimSources;
   if (facts.titleText) cs.push({ label: 'Title', kind: 'title', text: facts.titleText });
   if (facts.bulletTexts.length) cs.push({ label: 'Bullets', kind: 'bullets', text: facts.bulletTexts.join('\n') });

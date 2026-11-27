@@ -55,10 +55,21 @@ const PATTERNS = [
   ['low-gi', [/\blow[\s-]+(?:gi|glyc[a]?emic(?:[\s-]+index)?)\b/i]],
   ['omega-3', [/\bomega[\s-]*3\b/i]],
   ['dha', [/\bdha\b|\bdocosahexaenoic\b/i]],
-  ['cholesterol', [re(String.raw`\b${NM_FREE}[\s-]+cholesterol\b|\bcholesterol[\s-]*free\b|\blow[\s-]+(?:in\s+)?cholesterol\b`)]]
+  ['cholesterol', [re(String.raw`\b${NM_FREE}[\s-]+cholesterol\b|\bcholesterol[\s-]*free\b|\blow[\s-]+(?:in\s+)?cholesterol\b`)]],
+  // Claim families (0.3.0). "Vegetarian" never matches. "Plant-based" counts as a vegan claim only as a standalone word (not "plant-based protein").
+  ['vegan', [/\b(?:100\s*%\s*)?vegan\b(?![\s-]+(?:society|leather))/i, /\bplant[\s-]*based\b(?![\s-]+(?:proteins?|fib(?:re|er)s?|ingredients?|sweeteners?|flavou?rs?|oils?|fats?|source|extracts?))/i]],
+  // the phrase keeps one word after "natural" so the shared rules can tell "natural sweetener", "natural goodness" and "made from natural ingredients" apart
+  ['natural', [/\b(?:made\s+(?:from|with|using)\s+)?(?:100\s*%\s*|all\s+)?natur(?:al|ally)\b(?:\s+(?!(?:and|or|for|with|of|in|to|the|a)\b)[a-z-]+)?|\bnature['\u2019]s\s+way\b/i]],
+  ['pure', [/\bmade\s+with\s+pure\s+ingredients\b|\b(?:(?:with|and|using|from|in|of)\s+)?pure\b(?![\s-]+veg\b)(?:\s+(?!(?:and|or|for|with|of|in|to|the|a)\b)[a-z-]+)?/i]],
+  ['fresh', [/\bfresh(?:ly)?\b/i]],
+  ['provenance-words', [/\b(?:traditional|original|authentic|genuine|real)\b/i]],
+  ['organic', [/\b(?:certified\s+)?organic\b|\bjaivik\s+bharat\b/i]]
 ];
+export const FAMILY_CLAIM_IDS = ['vegan', 'natural', 'pure', 'fresh', 'provenance-words', 'organic'];
 export const CLAIM_IDS = PATTERNS.map(([id]) => id);
 const NEGATION_RE = /\b(?:not|isn['\u2019]t|aren['\u2019]t|never)\b/i;
+// "non-vegan", "non organic", "un-natural": the prefix sits right before the claim word (claim families only)
+const PREFIX_NEGATION_RE = /\b(?:non|un)[\s-]*$/i;
 const COMPARISON_RE = /\b(?:unlike|compared\s+(?:to|with)|than|versus|vs\.?|instead\s+of|as\s+opposed\s+to|other\s+brands?|regular|ordinary)\b/i;
 const DISCLAIMER_RE = /\b(?:disclaimer|may\s+contain|actual\s+product|images?\s+(?:shown|for\s+illustration)|we\s+strive|also\s+available|available\s+in|variants?)\b/i;
 const HEALTH_RE = /\b(?:help(?:s|ing)?|maintain|support|promote|manage|reduc(?:e|es|ing)|lower(?:s|ing)?|control)\b/i;
@@ -77,6 +88,7 @@ function findInClause(claim, clause, patterns) {
     for (const m of clause.matchAll(g)) {
       const before = clause.slice(0, m.index);
       if (NEGATION_RE.test(before.slice(-NEGATION_WINDOW)) || COMPARISON_RE.test(before)) continue;
+      if (FAMILY_CLAIM_IDS.includes(claim) && PREFIX_NEGATION_RE.test(before)) continue;
       if (HEALTH_GUARDED.has(claim) && HEALTH_RE.test(before.slice(-HEALTH_WINDOW))) continue;
       return m[0].slice(0, PHRASE_MAX);
     }
@@ -98,7 +110,8 @@ export function detectClaimsFromSources(sources) {
       let hit = null;
       for (const c of s.parts) { hit = findInClause(claim, c, patterns); if (hit) break; }
       if (!hit) continue;
-      if (!phrase) phrase = hit;
+      // a plain "vegan" wins over "plant-based" found earlier (plant-based is capped at a note)
+      if (!phrase || (claim === 'vegan' && /^plant/i.test(phrase) && !/^plant/i.test(hit))) phrase = hit;
       if (!labels.includes(s.label)) labels.push(s.label);
       kinds.push(s.kind);
     }

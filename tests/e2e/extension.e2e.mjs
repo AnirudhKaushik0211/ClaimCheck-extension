@@ -113,6 +113,9 @@ for (const channel of CHANNELS) {
         '/dp/B0SYNTH033': comparePage('B0SYNTH033', 'B0SYNTHimg4'),
         '/dp/B0SYNTH034': oilPage('B0SYNTH034', 'B0SYNTHimg5'),
         '/dp/B0SYNTH035': juicePage('B0SYNTH035', 'B0SYNTHimg6'),
+        '/dp/B0SYNTH050': synthetic('vegan-whey'),
+        '/dp/B0SYNTH051': synthetic('natural-muesli'),
+        '/dp/B0SYNTH052': synthetic('organic-jaggery'),
         '/dp/B0SYNTH040': navPage('Nav Muesli No Added Sugar'),
         '/dp/B0SYNTH041': navPage('Nav Muesli No Added Sugar'),
         '/gp/buy/spc/handlers/display.html': withClaim(amazon('B0SYNTH001'), 'No Added Sugar'),
@@ -347,7 +350,7 @@ for (const channel of CHANNELS) {
       assert.match(download.suggestedFilename(), /^claimcheck-feedback-\d{4}-\d{2}-\d{2}\.json$/);
       const data = JSON.parse(readFileSync(await download.path(), 'utf8'));
       assert.equal(data.schema, 'claimcheck-feedback/2');
-      assert.equal(data.extensionVersion, '0.2.1');
+      assert.equal(data.extensionVersion, '0.3.0');
       assert.equal(data.rulesSource.source, 'off-claims');
       assert.match(data.rulesSource.commit, /^[0-9a-f]{40}$/);
       assert.equal(data.records.length, 1);
@@ -359,6 +362,29 @@ for (const channel of CHANNELS) {
       await pop.goto(`chrome-extension://${b.id}/popup.html`);
       assert.match(await pop.innerText('body'), /Nothing is sent anywhere\. .*downloads the product's own pack images/);
       await pop.close(); await opt.close();
+    });
+    test('claim families: vegan with whey and natural composite are an apparent inconsistency; organic is cannot check', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      for (const path of ['/dp/B0SYNTH050', '/dp/B0SYNTH051']) {
+        const page = await open(path);
+        assert.match(await page.locator('button.pill').innerText(), /^ClaimCheck: possible mismatch \(1\)$/, path);
+        await page.locator('button.pill').click();
+        const msg = await page.locator('.block.mismatch p.msg').first().innerText();
+        assert.match(msg, /^Apparent inconsistency: label says '/, path);
+        assert.match(msg, /This may have an explanation/);
+        assert.doesNotMatch(await shadowText(page), /\b(?:false|lying|fraud|misleading|illegal)\b/i);
+        await page.close();
+      }
+      const vegan = await open('/dp/B0SYNTH050');
+      await vegan.locator('button.pill').click();
+      assert.match(await vegan.locator('.block.mismatch p.msg').first().innerText(), /ingredients list 'whey protein concentrate'|ingredients list 'whey'/);
+      await vegan.close();
+      const org = await open('/dp/B0SYNTH052');
+      assert.equal(await org.locator('button.pill').innerText(), 'ClaimCheck: cannot check');
+      assert.equal(await org.locator('.block.mismatch').count(), 0);
+      await org.locator('button.pill').click();
+      assert.match(await org.locator('p.msg').first().innerText(), /^Cannot check from page text: organic status rests on certification under NPOP or PGS-India/);
+      await org.close();
     });
     test('network: only www.amazon.in (served from fixtures) and chrome-extension:// pages; nothing blocked', async (t) => {
       if (skipIfNotLoaded(t)) return;

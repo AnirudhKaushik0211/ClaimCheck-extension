@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.2.1","rulesCommit":"ebe7fbafe0fbb04ab7301d08587400a93895c03b","rulesSha256":"2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929"});
+const BUILD_INFO = Object.freeze({"version":"0.3.0","rulesCommit":"5eadd263ff581034a6392aa655d5a4e1b9baa108","rulesSha256":"c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931"});
 // ---- vendor/rules ----
 // Rules engine for "label claims vs ingredients". Pure functions only.
 // No imports, no I/O, no DOM, no Node APIs: runs unchanged in Node and in a browser.
@@ -42,7 +42,7 @@ const EPS = 1e-9;
 const HIGH_PROTEIN_SOLID_PCT = HIGH_PROTEIN_PCT.per100g;
 const HIGH_PROTEIN_LIQUID_PCT = HIGH_PROTEIN_PCT.per100ml;
 // Tiers that count as a possible mismatch (a "flag"), strongest first.
-const TIERS = ['added-sugar', 'sugar-like', 'preservative', 'added-salt', 'salty-ingredient', 'salt-substitute', 'above-threshold', 'below-threshold', 'debatable'];
+const TIERS = ['added-sugar', 'sugar-like', 'preservative', 'animal-derived', 'composite-natural', 'synthetic-ingredient', 'barred-phrase', 'compound-pure', 'added-salt', 'salty-ingredient', 'salt-substitute', 'above-threshold', 'below-threshold', 'debatable'];
 // Tiers that are information only: never a mismatch, never counted as a flag in the review queue or in precision/recall.
 const NON_FLAG_TIERS = ['info', 'note', 'cannot-check'];
 /** True when a finding is a possible mismatch (not an info, note or cannot-check finding). */
@@ -493,7 +493,12 @@ const DETECT = [
   ['no-added-salt', String.raw`\b(?:no|zero|without|0\s*%)\s+added\s+salt\b|\bno\s+salt\s+added\b|\bno\s+added\s+sodium(?:\s+salts?)?\b|\bnon[\s-]*addition\s+of\s+(?:sodium\s+)?salts?\b`],
   ['gluten-free', free('gluten')], ['lactose-free', free('lactose')], ['probiotic', String.raw`\bprobiotics?\b`],
   ['low-gi', String.raw`\blow[\s-]+(?:gi|glyc[a]?emic(?:\s+index)?)\b`], ['omega-3', String.raw`\bomega[\s-]*3\b`], ['dha', String.raw`\bdha\b|\bdocosahexaenoic\b`],
-  ['cholesterol', String.raw`(?:\b${FREE_PRE}\s+cholesterol\b|\bcholesterol[\s-]*free\b|\blow\s+cholesterol\b)`]
+  ['cholesterol', String.raw`(?:\b${FREE_PRE}\s+cholesterol\b|\bcholesterol[\s-]*free\b|\blow\s+cholesterol\b)`],
+  // claim families: vegan, natural, pure, fresh, provenance words, organic. "non vegan" and "non organic" are not claims.
+  ['vegan', String.raw`(?<!\bnon\s)(?<!\bnot\s)\bvegan\b(?!\s+(?:society|leather))`],
+  ['natural', String.raw`\bnatur(?:al|ally)\b|\bnature's\s+way\b`], ['pure', String.raw`\bpure\b(?!\s+veg\b)`], ['fresh', String.raw`\bfresh(?:ly)?\b`],
+  ['provenance-words', String.raw`\b(?:traditional|original|authentic|genuine|real)\b`],
+  ['organic', String.raw`(?<!\bnon\s)(?<!\bnot\s)\borganic\b|\bjaivik\s+bharat\b`]
 ].map(([id, src]) => [id, new RegExp(src, 'i')]);
 /** Claim ids found in claim text (product name, label tags) using the Schedule II synonyms. Pure text match; no nutrient values. */
 function detectClaims(text) {
@@ -505,6 +510,288 @@ function claimsFor(product) {
   const labels = Array.isArray(product && product.labels) ? product.labels.join(' ') : String((product && product.labels) || '');
   const found = detectClaims([product && product.product_name, product && product.generic_name, labels].filter(Boolean).join(' . '));
   return [...new Set([...((product && product.claims) || []), ...found])];
+}
+// ---------- claim families: vegan, natural / pure / fresh (Schedule V), organic ----------
+// Owner decisions: the regulation of the geography (India, FSSAI) is the only standard, and where a rule is ambiguous the
+// softer tier is used. Findings for these families are an "apparent inconsistency", never an accusation. See docs/RULES.md.
+const VEGAN_REG = 'FSS (Vegan Foods) Regulations, 2022, compendium Version I (26.10.2026 as printed)';
+const ORGANIC_REG = 'FSS (Organic Foods) Regulations, 2017, compendium Version II (01.06.2022)';
+RULES.vegan = {
+  id: 'R-VEGAN', title: 'Vegan',
+  text: 'Vegan food is food or a food ingredient, including additives, flavourings, enzymes, carriers and processing aids, that is not of animal origin, and in which nothing of animal origin was used at any stage of production and processing. ClaimCheck reads the ingredient list only: an animal-derived ingredient is shown as an apparent inconsistency; a "may contain" advisory (cross-contact, Reg 3(4)) and additives whose origin is unknown (INS 471/472, L-cysteine, flavours, vitamin D3) are notes. The vegan logo and the animal-testing rule cannot be checked from page text.',
+  citation: `${VEGAN_REG}, Reg 2(1)(a) (definition), Reg 3(2) (no animal testing), Reg 3(4) (unintended presence of non-vegan substances), Reg 4(2) (logo on every package, after approval).`,
+  verified: true
+};
+RULES.natural = {
+  id: 'R-NATURAL', title: 'Natural',
+  text: '"Natural" may describe a single food from a recognised source (plant, animal, microorganism or mineral) to which nothing has been added and which has had only processing that makes it fit to eat (smoking without chemicals, roasting, blanching, dehydration, physical refining, freezing, concentration, pasteurisation, sterilisation, fermentation, packaging without chemicals or preservatives), or permitted additives obtained from natural sources by physical processing. Composite foods shall not be described as "natural", but may be described as "made from natural ingredients" if every ingredient and additive meets that test. "Real" or "genuine" used in place of "natural" follows the same principle. "Natural goodness", "naturally better" and "nature\'s way" shall not be used. A brand or fancy name that uses these words where it is likely to mislead needs a front-of-pack disclaimer.',
+  citation: `${REG}, Schedule V item 1(a), (b), (c) and its two provisos; Reg 9(2) (these words follow Schedule V); Reg 4(7) (brand or fancy names).`,
+  verified: true
+};
+RULES.pure = {
+  id: 'R-PURE', title: 'Pure',
+  text: '"Pure" may describe only a single-ingredient food to which nothing has been added and which is free from avoidable contamination. Compound foods shall not generally be described as "pure", but may be described as "made with pure ingredients" if every ingredient meets that test.',
+  citation: `${REG}, Schedule V item 3(a) and (b); Reg 9(2).`, verified: true
+};
+RULES.fresh = {
+  id: 'R-FRESH', title: 'Fresh',
+  text: '"Fresh" may be used only on products not processed in any manner except washing, peeling, chilling, trimming, cutting, or irradiation not above 1 kGy, or other processing needed for safety without altering the basic characteristics. "Frozen from fresh" and similar wording is allowed. A claim on a processed or packaged food is shown as a note only, because the page text cannot show how the food was processed.',
+  citation: `${REG}, Schedule V item 2(a) and (b); Reg 9(2).`, verified: true
+};
+RULES['provenance-words'] = {
+  id: 'R-PROVENANCE', title: 'Authentic, genuine, real, traditional, original',
+  text: '"Authentic", "genuine" and "real" may be used only if the label also explains in what way the quality is tangibly justified. "Traditional" needs a recipe or method that has existed, substantially unchanged, for thirty years. "Original" needs a traceable formulation that has stayed essentially unchanged, and the product must remain available as the standard product when variants are introduced. None of this can be checked from page text.',
+  citation: `${REG}, Schedule V items 4, 5 and 6; Reg 9(2).`, verified: true
+};
+RULES.organic = {
+  id: 'R-ORGANIC', title: 'Organic',
+  text: 'Organic food must comply with NPOP, PGS-India or another notified system. Labelling must convey full and accurate information on the organic status, and the pack may carry a certification mark in addition to the FSSAI organic logo. Small original producers selling directly to the consumer are exempt. Organic status rests on certification, so ClaimCheck never reports an inconsistency for this claim.',
+  citation: `${ORGANIC_REG}, Reg 4(1) (NPOP, PGS-India or notified system), Reg 4(2) (small producers exempt), Reg 5(1) (labelling).`,
+  verified: true
+};
+const NOT_CHECKABLE = 'Cannot check from page text';
+// -- ingredient counting: top-level items, brackets kept together. 0 means "no usable ingredient text".
+/** Number of top-level ingredients in a cleaned (lower-case) list. A bracketed list of 2 or more parts makes the food composite. */
+function countIngredients(clean) {
+  if (typeof clean !== 'string') return 0;
+  const t = clean.replace(/^\s*ingredients?(?:\s+list)?\s*[:\-]\s*/, '').replace(/[\s.]+$/, '');
+  const items = [];
+  let depth = 0, cur = '', inner = false;
+  for (const ch of t) {
+    if (ch === '(' || ch === '[') { depth++; cur += ch; continue; }
+    if (ch === ')' || ch === ']') { depth = Math.max(0, depth - 1); cur += ch; continue; }
+    if (depth > 0 && (ch === ',' || ch === ';')) { inner = true; cur += ch; continue; }
+    if (depth === 0 && (ch === ',' || ch === ';')) { items.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  items.push(cur);
+  const n = items.map((x) => x.replace(/[\s%\d.]+/g, ' ').trim()).filter((x) => /[a-z]/.test(x)).length;
+  return inner ? Math.max(n, 2) : n;
+}
+/** True when every use of the claim word in the texts lies inside the brand name (Reg 4(7) brand-name case). */
+function brandOnlyUse(wordRe, brand, texts) {
+  const b = typeof brand === 'string' ? brand.normalize('NFKC').toLowerCase().trim() : '';
+  if (b.length < 3) return false;
+  const re = new RegExp(wordRe.source, 'i');
+  let seen = false;
+  for (const raw of texts || []) {
+    const t = typeof raw === 'string' ? raw.normalize('NFKC').toLowerCase() : '';
+    if (!re.test(t)) continue;
+    if (re.test(t.split(b).join(' '))) return false;
+    seen = true;
+  }
+  return seen;
+}
+const BRAND_NOTE = 'Brand-name use: a front-of-pack disclaimer is required where the name is likely to mislead; cannot check from page text';
+const brandFinding = () => ({ term: BRAND_NOTE, tier: 'note', clause: 'Reg 4(7)', excerpt: '', kind: 'brand' });
+const noIngredients = (clause) => ({ term: 'Cannot check: no ingredient text', tier: 'cannot-check', clause, excerpt: '', kind: 'no-ingredients' });
+const nameTexts = (p) => [p.product_name, p.generic_name].filter((x) => typeof x === 'string' && x);
+const labelText = (p) => (Array.isArray(p.labels) ? p.labels.join(' ') : String(p.labels || ''));
+// -- vegan
+/** Animal-derived items. [name, regex, INS base numbers]. Bone char is not detectable and is left out. */
+const VEGAN_ANIMAL = Object.freeze([
+  ['milk', /\b(?:butter\s*milk|milk)\b/g, []], ['whey', /\bwhey\b/g, []], ['casein', /\bcasein(?:ate)?s?\b/g, []], ['lactose', /\blactose\b/g, []],
+  ['butter', /\bbutter\b/g, []], ['ghee', /\bghee\b/g, []], ['cream', /\bcream\b/g, []], ['cheese', /\bcheese\b/g, []],
+  ['curd or yogurt', /\b(?:curd|dahi|yogh?urt)s?\b/g, []], ['paneer', /\bpaneer\b/g, []], ['khoa (mawa)', /\b(?:khoa|khoya|mawa)\b/g, []],
+  ['egg', /\b(?:eggs?|albumin|albumen)\b/g, []], ['honey', /\bhoney\b/g, []], ['beeswax', /\bbees\s*wax\b/g, [901]],
+  ['gelatin', /\bgelatin(?:e)?\b/g, [441]], ['collagen', /\bcollagen\b/g, []], ['fish', /\b(?:fish|anchov(?:y|ies)|isinglass)\b/g, []],
+  ['meat', /\b(?:meat|chicken|beef|pork|mutton|lamb|bacon)\b/g, []], ['animal fat (lard, tallow, suet)', /\b(?:lard|tallow|suet)\b/g, []],
+  ['shellac', /\bshellac\b/g, [904]], ['carmine (cochineal)', /\b(?:carmine|cochineal)\b/g, [120]], ['lanolin', /\blanolin\b/g, []]
+]);
+/** Plant items that contain an animal word. Blanked before matching (benefit of the doubt). Each entry has an example used by the tests. */
+const VEGAN_PLANT_EXCLUSIONS = Object.freeze([
+  { re: /\b(?:cocoa|cacao|shea|mango|kokum|illipe|sal|peanut|almond|cashew|nut|seed|sesame|sunflower|soy|soya|apple|coconut|plant|vegetable|vegan)\s+butter\b/g, example: 'cocoa butter, shea butter, peanut butter' },
+  { re: /\b(?:coconut|soy|soya|soybean|almond|oat|rice|cashew|hazelnut|pea|plant|vegetable|vegan|nut)\s+(?:milk|cream)(?:\s+(?:powder|solids))?\b/g, example: 'coconut milk powder, soy milk, oat cream' },
+  { re: /\bcream\s+of\s+tartar\b/g, example: 'cream of tartar' },
+  { re: /\beggplants?\b|\begg\s+plants?\b/g, example: 'eggplant' },
+  { re: /\b(?:vegetable|vegan|plant)\s+ghee\b/g, example: 'vegetable ghee' },
+  { re: /\bhoneydew\b/g, example: 'honeydew melon' },
+  { re: /\blactose[\s-]*free\b/g, example: 'lactose free' },
+  { re: /\bvegan\s+(?:butter|cheese|milk|honey|egg|cream|gelatin(?:e)?|yogh?urt)\b/g, example: 'vegan cheese' },
+  { re: /\bbutter\s+flavou?r(?:ing)?s?\b/g, example: 'butter flavour' },
+  { re: /\bmilk\s+thistle\b/g, example: 'milk thistle' },
+  { re: /\bmeat\s+(?:free|alternative|substitute|analogue)\b/g, example: 'meat substitute' }
+]);
+/** Additives that might be of animal origin: [name, regex, INS base numbers]. Shown as a note. */
+const VEGAN_AMBIGUOUS = Object.freeze([
+  ['mono- and diglycerides (INS 471, 472a-e)', /\bmono[\s-]*(?:and|&)?[\s-]*diglycerides?\b|\bdiglycerides?\b/g, [471, 472]],
+  ['L-cysteine (INS 920)', /\bl[\s-]*cysteine\b/g, [920]],
+  ['flavour', /\b(?:natural\s+|nature[\s-]identical\s+|artificial\s+)?flavou?r(?:ing)?s?\b/g, []]
+]);
+const VEGAN_D3 = /\b(?:vitamin\s+d3|cholecalciferol)\b/;
+const VEGAN_ALLERGEN_ANIMAL = /\b(?:milk|eggs?|fish|crustaceans?|shellfish|molluscs?)\b/;
+const ADVISORY_RE = new RegExp(String.raw`\bmay\s+contains?\s*:?\s*${ALLERGEN_LIST}`, 'g');
+const DECLARATION_RE = new RegExp(String.raw`(?<!may\s)\ballergen(?:s|\s+information|\s+advice)?\s*[:\-]?\s*contains?\s*:?\s*(${ALLERGEN_LIST})`, 'g');
+/** "may contain ..." advisories in raw ingredient text (cleanIngredients removes them, so they are read from the raw text). */
+function allergenAdvisories(raw) {
+  if (typeof raw !== 'string') return [];
+  const t = raw.normalize('NFKC').toLowerCase();
+  return [...new Set([...t.matchAll(ADVISORY_RE)].map((m) => m[0].replace(/\s+/g, ' ').trim()).filter((s) => VEGAN_ALLERGEN_ANIMAL.test(s)))];
+}
+/** Animal-derived terms in an ingredient text (display names). Plant exclusions are applied first. */
+function veganAnimalTerms(rawIngredients) {
+  const clean = cleanIngredients(rawIngredients);
+  let text = ' ' + clean + ' ';
+  for (const { re } of VEGAN_PLANT_EXCLUSIONS) text = consume(text, new RegExp(re.source, re.flags), () => {});
+  const names = [];
+  const add = (n) => { if (!names.includes(n)) names.push(n); };
+  for (const [name, re] of VEGAN_ANIMAL) { if (new RegExp(re.source, re.flags).test(text)) add(name); }
+  const ins = parseInsNumbers(clean);
+  for (const [name, , nums] of VEGAN_ANIMAL) if (nums.length && ins.some((n) => nums.includes(n.base))) add(name);
+  const t = typeof rawIngredients === 'string' ? rawIngredients.normalize('NFKC').toLowerCase() : '';
+  for (const m of t.matchAll(new RegExp(DECLARATION_RE.source, 'g'))) {
+    const w = VEGAN_ALLERGEN_ANIMAL.exec(m[1] || '');
+    if (w) add(`${w[0]} (allergen declaration)`);
+  }
+  return names;
+}
+function veganAmbiguousTerms(clean) {
+  const out = [];
+  for (const [name, re, nums] of VEGAN_AMBIGUOUS) {
+    const hit = new RegExp(re.source, re.flags).test(clean) || (nums.length && parseInsNumbers(clean).some((n) => nums.includes(n.base)));
+    if (hit) out.push(name);
+  }
+  if (VEGAN_D3.test(clean) && !/\b(?:vegan|lichen)\b/.test(clean)) out.push('vitamin D3');
+  return out;
+}
+const VEGAN_LOGO = { term: `${NOT_CHECKABLE}: the vegan logo (Reg 4(2)) and the animal-testing rule (Reg 3(2))`, tier: 'cannot-check', clause: 'Reg 4(2), 3(2)', excerpt: '', kind: 'logo' };
+/** Vegan claim: apparent inconsistency for animal-derived ingredients; notes for advisories and unknown-origin additives; logo cannot be checked. */
+function checkVegan(p) {
+  const raw = p && p.ingredients_text;
+  const clean = cleanIngredients(raw);
+  const out = [];
+  if (!clean) return [noIngredients('Reg 2(1)(a)'), { ...VEGAN_LOGO }];
+  for (const name of veganAnimalTerms(raw)) out.push({ term: name, tier: 'animal-derived', clause: 'Reg 2(1)(a)', excerpt: excerptAround(clean, name.split(' ')[0]), kind: 'animal' });
+  for (const a of allergenAdvisories(raw)) out.push({ term: `Advisory "${a}": cross-contact advisory, Reg 3(4) deals with unintended presence`, tier: 'note', clause: 'Reg 3(4)', excerpt: '', kind: 'advisory' });
+  for (const name of veganAmbiguousTerms(clean)) out.push({ term: `${name} could be animal-derived; check with the brand`, tier: 'note', clause: 'Reg 2(1)(a)', excerpt: '', kind: 'ambiguous' });
+  out.push({ ...VEGAN_LOGO });
+  return out;
+}
+// -- natural / pure / fresh / provenance words
+const NATURAL_PHRASE_RE = /\b(?:(?:made\s+(?:from|with|using)\s+)?(?:100\s*%\s*|all\s+)?natur(?:al|ally)\b(?:\s+[a-z-]+)?|nature['\u2019]s\s+way\b)/i;
+const QUALIFIER_RE = /\bnatural\s+(?:flavou?rs?|flavou?rings?|colou?rs?|colou?rings?|sweeteners?|source|sources|extracts?|preservatives?|antioxidants?|essences?|occurring)\b/;
+/** Classifies a phrase containing "natural": barred | made-from | conditional | skip | qualifier | bare. */
+function naturalKind(phrase) {
+  const p = String(phrase || '').normalize('NFKC').toLowerCase().replace(/\u2019/g, "'");
+  if (/nature's\s+way\b|\bnatur(?:al|ally)\s+(?:goodness|better)\b/.test(p)) return 'barred';
+  if (/\bnatural\s+ingredients?\b/.test(p)) return 'made-from';
+  if (/\bnaturally\s+(?:low|free|high|rich)\b/.test(p)) return 'conditional';
+  if (/\bnaturally\b/.test(p)) return 'skip';
+  if (QUALIFIER_RE.test(p)) return 'qualifier';
+  return 'bare';
+}
+const SYNTHETIC_MARKERS = Object.freeze([
+  /\bartificial(?:\s+[a-z]+)?/g, /\bnature[\s-]identical(?:\s+[a-z]+)?/g, /\bidentical\s+to\s+natural(?:\s+[a-z]+)?/g, /\bsynthetic(?:\s+[a-z]+)?/g, /\bpreservatives?\b/g
+]);
+const SYNTHETIC_COLOUR_INS = Object.freeze([102, 110, 122, 124, 127, 129, 132, 133, 142, 143]);
+const SYNTHETIC_SWEETENER_INS = Object.freeze([950, 951, 952, 953, 954, 955, 961, 962, 969]);
+function syntheticTerms(clean) {
+  const names = [];
+  const add = (n) => { if (!names.includes(n)) names.push(n); };
+  let text = ' ' + clean + ' ';
+  for (const re of SYNTHETIC_MARKERS) text = consume(text, new RegExp(re.source, re.flags), (m) => add(m.trim()));
+  for (const n of parseInsNumbers(clean)) {
+    if (SYNTHETIC_COLOUR_INS.includes(n.base)) add('INS ' + n.number + ' (artificial colour)');
+    else if (SYNTHETIC_SWEETENER_INS.includes(n.base)) add('INS ' + n.number + ' (artificial sweetener)');
+    else if (n.declared || PRESERVATIVE_INS.has(n.base)) add('INS ' + n.number + ' (preservative)');
+  }
+  for (const m of clean.matchAll(NAMED_PRESERVATIVES)) add(m[0]);
+  for (const [name, re, ins] of SWEETENERS) {
+    if (!ins.some((i) => SYNTHETIC_SWEETENER_INS.includes(i))) continue;
+    if (new RegExp(re.source, re.flags).test(clean)) add(name);
+  }
+  return names;
+}
+function unknownOriginTerms(clean) {
+  const names = [];
+  const t = clean.replace(/\bnatural\s+(?:flavou?r(?:ing)?s?|colou?r(?:ing)?s?)\b/g, ' ');
+  if (/\bflavou?r(?:ing)?s?\b/.test(t)) names.push('flavour');
+  if (/\bcolou?r(?:ing)?s?\b/.test(t)) names.push('colour');
+  if (/\b(?:acidity\s+regulators?|emulsifiers?|stabili[sz]ers?|anti[\s-]?caking\s+agents?|thickeners?)\b/.test(t)) names.push('added additive');
+  return names;
+}
+function phraseFor(p, re) {
+  if (typeof p.claim_phrase === 'string' && p.claim_phrase) return p.claim_phrase;
+  const m = re.exec([...nameTexts(p), labelText(p)].join(' . ').normalize('NFKC').replace(/\ben:/g, ' ').replace(/[_-]+/g, ' '));
+  return m ? m[0] : '';
+}
+function isBrandOnly(p, wordRe) {
+  if (p.brand_only != null) return Boolean(p.brand_only);
+  const b = p.brand || (Array.isArray(p.brands) ? p.brands[0] : typeof p.brands === 'string' ? p.brands.split(',')[0] : '');
+  return brandOnlyUse(wordRe, String(b || '').replace(/^[a-z]{2}:/, ''), p.texts || nameTexts(p));
+}
+const NAT_CLAUSE = 'Schedule V item 1';
+/** "Natural" claim. Composite food called natural: apparent inconsistency. "Made from natural ingredients": each ingredient is checked. */
+function checkNatural(p) {
+  const phrase = phraseFor(p, NATURAL_PHRASE_RE);
+  const kind = naturalKind(phrase);
+  if (kind === 'conditional' || kind === 'skip') return [];
+  if (kind !== 'barred' && isBrandOnly(p, /\bnatur(?:al|ally)\b/)) return [brandFinding()];
+  if (kind === 'barred') return [{ term: `"${phrase.trim()}" is a phrase the regulation bars`, tier: 'barred-phrase', clause: `${NAT_CLAUSE}, second proviso`, excerpt: '', kind: 'barred' }];
+  const clean = cleanIngredients(p.ingredients_text);
+  const n = countIngredients(clean);
+  if (!n) return [noIngredients(NAT_CLAUSE)];
+  if (kind === 'made-from') {
+    const out = syntheticTerms(clean).map((t) => ({ term: t, tier: 'synthetic-ingredient', clause: `${NAT_CLAUSE}(c)`, excerpt: excerptAround(clean, t.split(' ')[0]), kind: 'synthetic' }));
+    for (const t of unknownOriginTerms(clean)) out.push({ term: `${t}: could not tell if from a natural source; check with the brand`, tier: 'note', clause: `${NAT_CLAUSE}(c)`, excerpt: '', kind: 'unknown-origin' });
+    return out;
+  }
+  if (n < 2) return [];
+  if (kind === 'qualifier') return [{ term: `"${phrase.trim()}" describes one ingredient of this composite food; the food itself is not called natural`, tier: 'note', clause: `${NAT_CLAUSE}(c)`, excerpt: '', kind: 'qualifier' }];
+  return [{ term: `${n} ingredients listed (composite food)`, tier: 'composite-natural', clause: `${NAT_CLAUSE}(c)`, excerpt: excerptAround(clean, clean.slice(0, 20)), kind: 'composite' }];
+}
+const PURE_PHRASE_RE = /\bmade\s+with\s+pure\s+ingredients\b|\b(?:(?:with|and|using|from|in|of)\s+)?pure\b(?![\s-]+veg\b)(?:\s+[a-z-]+)?/i;
+/** "Pure" claim (Schedule V item 3): compound food called pure is an apparent inconsistency. */
+function checkPure(p) {
+  const phrase = phraseFor(p, PURE_PHRASE_RE);
+  if (/\bpure[\s-]+veg\b/i.test(phrase)) return [];
+  if (isBrandOnly(p, /\bpure\b/)) return [brandFinding()];
+  const clean = cleanIngredients(p.ingredients_text);
+  const n = countIngredients(clean);
+  if (!n) return [noIngredients('Schedule V item 3')];
+  if (/^(?:with|and|using|from|in|of)\s+pure\b/i.test(phrase.trim())) {
+    // "... honey and pure ghee": the word describes one ingredient, not the whole food (benefit of the doubt)
+    return n >= 2 ? [{ term: `"${phrase.trim()}" appears to describe one ingredient, not the whole food`, tier: 'note', clause: 'Schedule V item 3(b)', excerpt: '', kind: 'pure-ingredient' }] : [];
+  }
+  if (/\bmade\s+with\s+pure\s+ingredients\b/i.test(phrase)) {
+    return n >= 2 ? [{ term: 'Cannot check that every ingredient is a single pure food', tier: 'note', clause: 'Schedule V item 3(b)', excerpt: '', kind: 'pure-ingredients' }] : [];
+  }
+  if (n < 2) return [];
+  return [{ term: `${n} ingredients listed (compound food)`, tier: 'compound-pure', clause: 'Schedule V item 3(b)', excerpt: excerptAround(clean, clean.slice(0, 20)), kind: 'compound' }];
+}
+const FRESH_PHRASE_RE = /\bfresh(?:ly)?\b/i;
+const PROCESSED_RE = /\b(?:frozen|canned|dried|dehydrated|preserved|uht|pasteuri[sz]ed|packaged)\b/;
+/** "Fresh" claim (Schedule V item 2): a note at most, because "frozen from fresh" is allowed and processing cannot be read from text. */
+function checkFresh(p) {
+  if (isBrandOnly(p, FRESH_PHRASE_RE)) return [brandFinding()];
+  const clean = cleanIngredients(p.ingredients_text);
+  const n = countIngredients(clean);
+  if (!n) return [noIngredients('Schedule V item 2')];
+  if (n < 2 && !PROCESSED_RE.test(clean)) return [];
+  return [{ term: '"Fresh" may be used only on products not processed beyond washing, peeling, chilling, trimming, cutting or irradiation up to 1 kGy ("frozen from fresh" is allowed). The ingredient list suggests some processing, so check the pack', tier: 'note', clause: 'Schedule V item 2(a)', excerpt: '', kind: 'fresh' }];
+}
+const PROVENANCE_PHRASE_RE = /\b(?:traditional|original|authentic|genuine|real)\b/i;
+const PROVENANCE_ITEM = { authentic: 4, genuine: 4, real: 4, traditional: 5, original: 6 };
+const PROVENANCE_WHY = {
+  authentic: 'needs a label explanation of why the quality is tangibly justified', genuine: 'needs a label explanation of why the quality is tangibly justified', real: 'needs a label explanation of why the quality is tangibly justified',
+  traditional: 'needs a recipe or method that has existed for thirty years', original: 'needs a traceable formulation that has stayed essentially unchanged'
+};
+/** Traditional, original, authentic, genuine, real: never checkable from text. */
+function checkProvenance(p) {
+  const phrase = phraseFor(p, PROVENANCE_PHRASE_RE);
+  const m = PROVENANCE_PHRASE_RE.exec(phrase);
+  const word = m ? m[0].toLowerCase() : '';
+  if (!word) return [];
+  if (isBrandOnly(p, new RegExp('\\b' + word + '\\b'))) return [brandFinding()];
+  return [{ term: `${NOT_CHECKABLE}: "${word}" ${PROVENANCE_WHY[word]}`, tier: 'cannot-check', clause: `Schedule V item ${PROVENANCE_ITEM[word]}`, excerpt: '', kind: 'provenance' }];
+}
+// -- organic: always cannot-check, never a flag
+const ORGANIC_MARK_RE = /\bjaivik\s+bharat\b|\bindia\s+organic\b|\bpgs\b/i;
+const ORGANIC_NOTE = `${NOT_CHECKABLE}: organic status rests on certification under NPOP or PGS-India (Reg 4(1)) and a label that states the organic status accurately (Reg 5(1)); small producers selling directly to the buyer are exempt (Reg 4(2))`;
+/** Organic claim: always "cannot check". A mark found by OCR in `ocr_text` is reported in `mark`; it never changes the tier. */
+function checkOrganic(p) {
+  const m = typeof (p && p.ocr_text) === 'string' ? ORGANIC_MARK_RE.exec(p.ocr_text.normalize('NFKC')) : null;
+  return [{ term: ORGANIC_NOTE, tier: 'cannot-check', clause: 'Reg 4(1), 4(2), 5(1)', excerpt: '', kind: 'organic', ...(m ? { mark: m[0] } : {}) }];
 }
 // ---------- claim registry ----------
 // To add a claim type: add an entry to RULES and an entry here. check(product) returns findings; use isFlag() to tell flags from notes.
@@ -518,6 +805,12 @@ const CLAIM_CHECKS = {
 for (const [id, spec] of Object.entries(NUTRIENT_CLAIMS)) {
   CLAIM_CHECKS[id] = { rule: RULES[id], check: (p) => [...checkNutrientClaim(spec, p), ...(spec.sweeteners ? dedupe(sugarSweetenerNotes(p)) : [])] };
 }
+CLAIM_CHECKS.vegan = { rule: RULES.vegan, check: checkVegan };
+CLAIM_CHECKS.natural = { rule: RULES.natural, check: checkNatural };
+CLAIM_CHECKS.pure = { rule: RULES.pure, check: checkPure };
+CLAIM_CHECKS.fresh = { rule: RULES.fresh, check: checkFresh };
+CLAIM_CHECKS['provenance-words'] = { rule: RULES['provenance-words'], check: checkProvenance };
+CLAIM_CHECKS.organic = { rule: RULES.organic, check: checkOrganic };
 for (const id of Object.keys(CANNOT_CHECK_CLAIMS)) CLAIM_CHECKS[id] = { rule: RULES[id], check: () => checkNeedsLab(id) };
 /**
  * Check one product. product = { code, claims: [...], ingredients_text, nutriments, quantity }.
@@ -800,10 +1093,21 @@ const PATTERNS = [
   ['low-gi', [/\blow[\s-]+(?:gi|glyc[a]?emic(?:[\s-]+index)?)\b/i]],
   ['omega-3', [/\bomega[\s-]*3\b/i]],
   ['dha', [/\bdha\b|\bdocosahexaenoic\b/i]],
-  ['cholesterol', [re(String.raw`\b${NM_FREE}[\s-]+cholesterol\b|\bcholesterol[\s-]*free\b|\blow[\s-]+(?:in\s+)?cholesterol\b`)]]
+  ['cholesterol', [re(String.raw`\b${NM_FREE}[\s-]+cholesterol\b|\bcholesterol[\s-]*free\b|\blow[\s-]+(?:in\s+)?cholesterol\b`)]],
+  // Claim families (0.3.0). "Vegetarian" never matches. "Plant-based" counts as a vegan claim only as a standalone word (not "plant-based protein").
+  ['vegan', [/\b(?:100\s*%\s*)?vegan\b(?![\s-]+(?:society|leather))/i, /\bplant[\s-]*based\b(?![\s-]+(?:proteins?|fib(?:re|er)s?|ingredients?|sweeteners?|flavou?rs?|oils?|fats?|source|extracts?))/i]],
+  // the phrase keeps one word after "natural" so the shared rules can tell "natural sweetener", "natural goodness" and "made from natural ingredients" apart
+  ['natural', [/\b(?:made\s+(?:from|with|using)\s+)?(?:100\s*%\s*|all\s+)?natur(?:al|ally)\b(?:\s+(?!(?:and|or|for|with|of|in|to|the|a)\b)[a-z-]+)?|\bnature['\u2019]s\s+way\b/i]],
+  ['pure', [/\bmade\s+with\s+pure\s+ingredients\b|\b(?:(?:with|and|using|from|in|of)\s+)?pure\b(?![\s-]+veg\b)(?:\s+(?!(?:and|or|for|with|of|in|to|the|a)\b)[a-z-]+)?/i]],
+  ['fresh', [/\bfresh(?:ly)?\b/i]],
+  ['provenance-words', [/\b(?:traditional|original|authentic|genuine|real)\b/i]],
+  ['organic', [/\b(?:certified\s+)?organic\b|\bjaivik\s+bharat\b/i]]
 ];
+const FAMILY_CLAIM_IDS = ['vegan', 'natural', 'pure', 'fresh', 'provenance-words', 'organic'];
 const CLAIM_IDS = PATTERNS.map(([id]) => id);
 const NEGATION_RE = /\b(?:not|isn['\u2019]t|aren['\u2019]t|never)\b/i;
+// "non-vegan", "non organic", "un-natural": the prefix sits right before the claim word (claim families only)
+const PREFIX_NEGATION_RE = /\b(?:non|un)[\s-]*$/i;
 const COMPARISON_RE = /\b(?:unlike|compared\s+(?:to|with)|than|versus|vs\.?|instead\s+of|as\s+opposed\s+to|other\s+brands?|regular|ordinary)\b/i;
 const DISCLAIMER_RE = /\b(?:disclaimer|may\s+contain|actual\s+product|images?\s+(?:shown|for\s+illustration)|we\s+strive|also\s+available|available\s+in|variants?)\b/i;
 const HEALTH_RE = /\b(?:help(?:s|ing)?|maintain|support|promote|manage|reduc(?:e|es|ing)|lower(?:s|ing)?|control)\b/i;
@@ -822,6 +1126,7 @@ function findInClause(claim, clause, patterns) {
     for (const m of clause.matchAll(g)) {
       const before = clause.slice(0, m.index);
       if (NEGATION_RE.test(before.slice(-NEGATION_WINDOW)) || COMPARISON_RE.test(before)) continue;
+      if (FAMILY_CLAIM_IDS.includes(claim) && PREFIX_NEGATION_RE.test(before)) continue;
       if (HEALTH_GUARDED.has(claim) && HEALTH_RE.test(before.slice(-HEALTH_WINDOW))) continue;
       return m[0].slice(0, PHRASE_MAX);
     }
@@ -843,7 +1148,8 @@ function detectClaimsFromSources(sources) {
       let hit = null;
       for (const c of s.parts) { hit = findInClause(claim, c, patterns); if (hit) break; }
       if (!hit) continue;
-      if (!phrase) phrase = hit;
+      // a plain "vegan" wins over "plant-based" found earlier (plant-based is capped at a note)
+      if (!phrase || (claim === 'vegan' && /^plant/i.test(phrase) && !/^plant/i.test(hit))) phrase = hit;
       if (!labels.includes(s.label)) labels.push(s.label);
       kinds.push(s.kind);
     }
@@ -964,6 +1270,7 @@ const STOP_RE = /\b(?:legal\s+disclaimer|product\s+description|safety\s+informat
 const MAX_SECTION_READ = 20000;
 const MAX_INGREDIENTS = 2500;
 const MAX_TITLE = 300;
+const MAX_BRAND = 80;
 const MAX_BULLET = 600;
 const MAX_BULLETS = 15;
 const MAX_DETAIL_ROWS = 60;
@@ -1105,11 +1412,19 @@ function readImageUrls(doc) {
   }
   return out;
 }
+/** The brand name: the "Brand" details row, else the byline ("Visit the X Store", "Brand: X"). Empty when neither is found. */
+function readBrand(doc, rows) {
+  const row = (rows || []).find((r) => /^brand(?:\s+name)?$/i.test(r.label));
+  const byline = doc.querySelector('#bylineInfo');
+  const raw = row ? row.value : byline ? textOf(byline, 300) : '';
+  return clip(String(raw || '').replace(/^\s*(?:visit\s+the\s+|brand\s*:\s*)/i, '').replace(/\s+store\s*$/i, '').replace(/\s+/g, ' ').trim(), MAX_BRAND);
+}
 /** Never throws for missing nodes. Returns PageFacts. */
 function readPage(doc, pathname, search) {
   const facts = {
     asin: asinFromUrl('www.amazon.in', pathname || '', search || ''),
     titleText: '',
+    brand: '',
     bulletTexts: [],
     claimSources: [],
     imageUrls: [],
@@ -1152,6 +1467,7 @@ function readPage(doc, pathname, search) {
   }
   facts.nutritionTexts = [...sectionTexts, ...facts.bulletTexts];
   facts.meta = metaFromRows(rows);
+  facts.brand = safe('brand', () => readBrand(doc, rows), '');
   const cs = facts.claimSources;
   if (facts.titleText) cs.push({ label: 'Title', kind: 'title', text: facts.titleText });
   if (facts.bulletTexts.length) cs.push({ label: 'Bullets', kind: 'bullets', text: facts.bulletTexts.join('\n') });
@@ -1493,7 +1809,11 @@ const CLAIM_ORDER = CLAIM_IDS;
 // image), or cannot be checked from text.
 const INGREDIENT_CLAIMS = new Set(['no-added-sugar', 'no-preservatives', 'no-added-salt']);
 const NUTRITION_CLAIMS = new Set([...Object.keys(NUTRIENT_CLAIMS), 'high-protein', 'protein-source', 'cholesterol']);
-const FLAG_TIERS = new Set(['added-sugar', 'preservative', 'added-salt', 'salty-ingredient', 'salt-substitute', 'below-threshold', 'above-threshold']);
+// Claim families (0.3.0): judged from the ingredient and label text; their flags are shown as an "apparent inconsistency".
+const FAMILY_CLAIMS = new Set(FAMILY_CLAIM_IDS);
+const FAMILY_INGREDIENT_CLAIMS = new Set(['vegan', 'natural', 'pure', 'fresh']);
+const FLAG_TIERS = new Set(['added-sugar', 'preservative', 'added-salt', 'salty-ingredient', 'salt-substitute', 'below-threshold', 'above-threshold',
+  'animal-derived', 'composite-natural', 'synthetic-ingredient', 'barred-phrase', 'compound-pure']);
 // Schedule I item 3. The shared rules hold cholesterol as a lab-only claim; on Amazon a declared value (page or pack) can be
 // compared with the limit through the shared nutrient check. Only the cholesterol value is checked.
 const CHOLESTEROL_SPECS = {
@@ -1627,6 +1947,51 @@ function evaluateNutrition(c, facts, base) {
   if (infos.length) out.push({ ...base, tier: 'info', terms: infos });
   return out;
 }
+/**
+ * Vegan, natural, pure, fresh, traditional/original/authentic/genuine/real, and organic. The wording of these results is
+ * "apparent inconsistency" (base.wording). Organic is never a mismatch, whatever the rules return.
+ */
+function evaluateFamily(c, facts, base) {
+  if (c.claim === 'natural' && ['conditional', 'skip'].includes(naturalKind(c.phrase))) return [];
+  const wb = { ...base, wording: 'apparent' };
+  const claimSources = facts.claimSources || [];
+  const product = {
+    code: facts.asin || '', claims: [c.claim], ingredients_text: facts.ingredients.text || '', claim_phrase: c.phrase,
+    brand: facts.brand || '',
+    texts: claimSources.length ? claimSources.filter((s) => s.kind !== 'ocr').map((s) => s.text) : [facts.titleText || '', ...(facts.bulletTexts || [])], product_name: facts.titleText || '',
+    ocr_text: claimSources.filter((s) => s.kind === 'ocr').map((s) => s.text).join('\n')
+  };
+  const findings = checkProduct(product);
+  const out = [];
+  if (c.claim === 'organic') {
+    const f = findings[0];
+    return [cannotCheck(wb, 'rule-note', { text: f.term, ...(f.mark ? { mark: f.mark } : {}) })];
+  }
+  const groups = { mismatch: [], note: [] };
+  const cannot = [];
+  const seen = new Set();
+  for (const f of findings) {
+    if (f.tier === 'cannot-check') { cannot.push(f); continue; }
+    const tier = userTier(f.tier);
+    if (tier === 'info') continue;
+    const key = tier + '|' + f.term.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    groups[tier].push({ text: f.term, kind: f.kind || f.tier });
+  }
+  // "plant-based" is not a term in the Vegan Foods Regulations, so it can never be more than a note
+  if (c.claim === 'vegan' && /^plant/i.test(c.phrase || '') && groups.mismatch.length) {
+    groups.note.unshift(...groups.mismatch.map((t) => ({ text: `ingredients list ${t.text}; "plant-based" is not a term the Vegan Foods Regulations define`, kind: 'plant-based' })));
+    groups.mismatch = [];
+  }
+  const missing = cannot.find((f) => f.kind === 'no-ingredients');
+  if (groups.mismatch.length) out.push({ ...wb, tier: 'mismatch', terms: groups.mismatch });
+  if (groups.note.length) out.push({ ...wb, tier: 'note', terms: [], detail: { text: groups.note.map((t) => t.text).join('; ') } });
+  if (missing && !groups.mismatch.length && !groups.note.length) out.push(cannotCheck(wb, 'no-ingredients'));
+  else if (!missing && !groups.mismatch.length && !groups.note.length && !cannot.some((f) => f.kind === 'provenance')) out.push({ ...wb, tier: 'none', terms: [] });
+  for (const f of cannot) if (f.kind !== 'no-ingredients') out.push(cannotCheck(wb, 'rule-note', { text: f.term }));
+  return out;
+}
 function evaluateLab(c, base) {
   const [f] = checkProduct({ code: '', claims: [c.claim] });
   return [cannotCheck(base, 'needs-lab', { text: pageWording(f.term) })];
@@ -1637,7 +2002,7 @@ function evaluate(facts) {
   const claims = detected.filter((c) => c.claim !== 'no-refined-sugar');
   const results = [];
   for (const c of claims) {
-    const check = INGREDIENT_CLAIMS.has(c.claim) ? 'ingredients' : NUTRITION_CLAIMS.has(c.claim) ? 'nutrition' : 'lab';
+    const check = INGREDIENT_CLAIMS.has(c.claim) || FAMILY_INGREDIENT_CLAIMS.has(c.claim) ? 'ingredients' : NUTRITION_CLAIMS.has(c.claim) ? 'nutrition' : FAMILY_CLAIMS.has(c.claim) ? 'text' : 'lab';
     const viaOcr = c.confidence === 'from-image' || (check === 'ingredients' && facts.ingredients.source === 'ocr');
     const rule = c.claim === 'cholesterol' ? CHOLESTEROL_RULE : RULES[c.claim];
     const base = { claim: c.claim, claimPhrase: c.phrase, claimSources: c.sources, confidence: c.confidence, viaOcr, rule, check };
@@ -1645,6 +2010,7 @@ function evaluate(facts) {
       let r;
       if (INGREDIENT_CLAIMS.has(c.claim)) r = evaluateTextClaim(c, facts, base);
       else if (NUTRITION_CLAIMS.has(c.claim)) r = evaluateNutrition(c, facts, base);
+      else if (FAMILY_CLAIMS.has(c.claim)) r = evaluateFamily(c, facts, base);
       else if (CANNOT_CHECK_CLAIMS[c.claim]) r = evaluateLab(c, base);
       else continue;
       results.push(...r);
@@ -1733,7 +2099,8 @@ const REASONS = {
 const KNOWN_CLAIMS = ['no-added-sugar', 'no-preservatives', 'high-protein', 'protein-source', 'no-added-salt',
   'low-energy', 'energy-free', 'low-fat', 'fat-free', 'low-saturated-fat', 'saturated-fat-free', 'trans-fat-free', 'low-sugar', 'sugar-free',
   'low-sodium', 'very-low-sodium', 'sodium-free', 'fibre-source', 'high-fibre',
-  'gluten-free', 'lactose-free', 'probiotic', 'low-gi', 'omega-3', 'dha', 'cholesterol'];
+  'gluten-free', 'lactose-free', 'probiotic', 'low-gi', 'omega-3', 'dha', 'cholesterol',
+  'vegan', 'natural', 'pure', 'fresh', 'provenance-words', 'organic'];
 const KNOWN_TIERS = ['mismatch', 'note', 'info', 'cannot-check', 'none'];
 const NOTE_MAX = 280;
 const MAX_SOURCES = 6;
@@ -1910,7 +2277,8 @@ const STRINGS = {
   onPack: 'On the pack image, not in the page text:',
   onPage: 'In the page text, not on the pack image:',
   packDiffer: 'Page and pack ingredients differ (read by OCR — check the photo)',
-  openImage: 'Open the pack image'
+  openImage: 'Open the pack image',
+  organicLogo: "FSSAI's organic logo (Jaivik Bharat) is optional on the pack and is not verified here."
 };
 
 const REASON_TEXT = {
@@ -2011,8 +2379,25 @@ function termParts(terms, withKind) {
   return parts;
 }
 
+const APPARENT_NONE = {
+  vegan: 'No animal-derived ingredient found in the page text.',
+  natural: 'The ingredient list is consistent with this wording.',
+  pure: 'The ingredient list is consistent with this wording.',
+  fresh: 'The ingredient list does not suggest processing.'
+};
+const APPARENT_EXPLAIN = 'This may have an explanation, such as a different variant or a vegan or natural version of the product.';
+/** Wording for the claim families (vegan, natural, pure, fresh): an apparent inconsistency, never an accusation. */
+function apparentSentence(r, q) {
+  if (r.tier === 'mismatch') {
+    if (r.terms.every((t) => t.kind === 'animal')) return [`Apparent inconsistency: ${q}, ingredients list `, ...termParts(r.terms, false), `. ${APPARENT_EXPLAIN} ${STRINGS.checkPhoto}`];
+    return [`Apparent inconsistency: ${q}; ${r.terms.map((t) => t.text).join('; ')}. ${APPARENT_EXPLAIN} ${STRINGS.checkPhoto}`];
+  }
+  if (r.tier === 'none') return [`No conflict found: ${q}. ${APPARENT_NONE[r.claim] || 'Nothing in the page text conflicts with it.'} Text only; the pack photo is the reference.`];
+  return null;
+}
 function resultSentence(r) {
   const q = `label says '${r.claimPhrase}'`;
+  if (r.wording === 'apparent') { const s = apparentSentence(r, q); if (s) return s; }
   const mm = r.viaOcr ? 'Possible mismatch (from image)' : 'Possible mismatch';
   const kind = r.detail && r.detail.kind;
   const disclaimer = DISCLAIMER_TEXT[kind] ? ' ' + DISCLAIMER_TEXT[kind] : '';
@@ -2089,6 +2474,10 @@ function buildBlock(doc, r, ctx, facts, uid, withRule) {
   if (r.fromPack) {
     for (const x of r.fromPack.rows || []) body.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.packRead} "${x.text}" (gallery image ${r.fromPack.imageIndex})` }));
     if (act.openImage) body.appendChild(button(doc, STRINGS.openImage, () => act.openImage(r.fromPack.imageIndex)));
+  }
+  if (r.claim === 'organic') {
+    body.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.organicLogo }));
+    if (r.detail && r.detail.mark) body.appendChild(el(doc, 'p', { cls: 'small', text: `Pack image shows "${r.detail.mark}" (read by OCR; logo itself not verified).` }));
   }
   if (r.detail && r.detail.kind === 'disclaimer-pack' && r.detail.imageIndex) {
     body.appendChild(el(doc, 'p', { cls: 'small', text: `Read from gallery image ${r.detail.imageIndex}.` }));

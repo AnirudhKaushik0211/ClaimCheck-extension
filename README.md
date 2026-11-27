@@ -3,6 +3,8 @@ A browser extension for Chrome and Edge. On an Amazon.in product page it reads t
 Example: `Possible mismatch: label says 'No Added Sugar', ingredients list 'jaggery'. Check the pack photo.`
 **Nothing is sent anywhere.** No account, no server, no telemetry. The only network requests the extension makes are downloads of the product's own pack images from Amazon's image server, to read them on your computer (see Privacy).
 Results of running the same rules over Indian products in Open Food Facts: <https://anirudhkaushik0211.github.io/ClaimCheck-audit/>
+## What's new in 0.3.0
+- **Vegan, natural / pure / fresh and organic claims** are now checked. A vegan claim next to an animal-derived ingredient, a composite food called "natural" and a compound food called "pure" are shown as an "Apparent inconsistency", with a reminder that the pack may explain it. Organic claims always show "Cannot check" (certification is not visible in page text). See "What it checks" and "Limits".
 ## What's new in 0.2.1
 - **Nutrition from pack images.** When a nutrient claim (trans fat, cholesterol, fat, saturated fat, sugars, sodium, energy, protein, fibre) cannot be checked from the page, the extension looks for a "Nutrition(al) Information" table in the pack images and uses the per 100 g (or per 100 ml) rows it reads clearly. A passing value shows "Consistent with claim (read from pack - check the photo)" with the text it read and a link to the image.
 - **Cholesterol claims are checked** when a cholesterol value is declared on the page or read from the pack.
@@ -66,6 +68,10 @@ The rules follow the Food Safety and Standards (Advertising and Claims) Regulati
 | No preservatives | Reg 6(3), by functional class (sorbates, benzoates, sulphites, nitrites, propionates and others) |
 | No added salt | Reg 6(2) |
 | Nutrient claims (protein, fat, saturated fat, trans fat, sugars, sodium, energy, fibre) | Schedule I (synonyms in Schedule II). Checked when the value per 100 g or 100 ml is on the page, or read clearly from a pack-image nutrition table. |
+| Vegan | FSS (Vegan Foods) Regulations, 2022 (compendium Version I): Reg 2(1)(a) definition, Reg 3(4) unintended presence, Reg 4(2) logo. An animal-derived ingredient is an apparent inconsistency. "May contain milk" and additives of unknown origin (INS 471/472, L-cysteine, flavours, vitamin D3) are notes. The vegan logo and animal testing are "Cannot check". |
+| Natural, pure, fresh | Advertising and Claims Regulations, Schedule V items 1 to 3. "Natural" is for single foods; a composite food may say "made from natural ingredients" if every ingredient qualifies. "Pure" is for single-ingredient foods; compound foods may say "made with pure ingredients". "Natural goodness", "naturally better" and "nature's way" are barred. "Fresh" is a note at most. A brand name containing the word is a note (Reg 4(7)). |
+| Traditional, original, authentic, genuine, real | Schedule V items 4 to 6. Always "Cannot check": they need a label explanation, 30 years of use or an unchanged formulation. |
+| Organic | FSS (Organic Foods) Regulations, 2017 (compendium Version II): Reg 4(1) NPOP or PGS-India, Reg 4(2) small producers exempt, Reg 5(1) labelling. Always "Cannot check", never a mismatch. |
 | Cholesterol free / low cholesterol | Schedule I item 3: at most 5 mg per 100 g (free) or 20 mg per 100 g (low; 10 mg per 100 ml for liquids). Only the declared cholesterol value is compared. |
 ## Limits (read these first)
 - **Amazon.in only**, product pages only (see Supported product URLs).
@@ -74,6 +80,7 @@ The rules follow the Food Safety and Standards (Advertising and Claims) Regulati
 - **Some claims cannot be checked from text.** Gluten free, lactose free, probiotic, low GI, omega-3 and DHA claims need a lab test, so they always show "Cannot check". Cholesterol needs a declared value; without one it shows "Cannot check".
 - **Page and seller data may be wrong or incomplete.** The extension checks what the page says, and what OCR reads from the images. Always check the pack photo.
 - **Not legal advice.** A "Possible mismatch" is a prompt to look closer, not a finding that anyone broke a rule.
+- **Vegan, natural, pure, fresh and organic are judged from text only.** Animal testing, the vegan logo, organic certification and the organic logo cannot be seen, so they show "Cannot check". An additive such as INS 471 may be plant or animal; it is a note. Ingredient matching is English only, so a transliterated or misspelt animal ingredient can be missed. Where a rule is ambiguous the softer result is used ("plant-based" is a note, "fresh" is a note, a word that is only part of a brand name is a note).
 - **"No refined sugar" is a different claim** from "no added sugar". Date paste or jaggery under a "no refined sugar" claim is not a mismatch, so the extension shows nothing for it.
 - **"No artificial preservatives" is treated like "no preservatives".** Natural preservatives are not told apart.
 - **Protein uses an assumed reference person.** The regulation names none. ICMR-NIN 2020 gives about 46 g a day for an adult woman and about 54 g for an adult man. A possible mismatch is shown only when the protein fails on every basis at 46 g (the benefit of the doubt). A product that passes at 46 g but fails at 54 g gets a "Borderline" note. Any one passing basis (per 100 g, per 100 ml or per 100 kcal) makes the claim compliant.
