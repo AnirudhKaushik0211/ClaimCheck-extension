@@ -1,0 +1,148 @@
+{
+ "products": [
+  {
+   "quantity": "",
+   "code": "8900000000011",
+   "brands": [
+    "xx:Examplebrand"
+   ],
+   "product_name": "Sample Millet Cookies",
+   "claims": [
+    "no-added-sugar"
+   ],
+   "ingredients_text": "Millet Flour, Oats Flour, Almond Meal, Raw Jaggery, Cocoa Butter, Sesame Seeds, Natural Vanilla Extract, Rock Salt",
+   "labels": [],
+   "images": {
+    "selected": {
+     "front": {
+      "en": {
+       "rev": 3
+      }
+     },
+     "ingredients": {
+      "en": {
+       "rev": 9,
+       "imgid": 2
+      }
+     }
+    },
+    "uploaded": {
+     "1": {},
+     "2": {}
+    }
+   }
+  },
+  {
+   "quantity": "40g",
+   "code": "8900000000022",
+   "brands": [
+    "sample-bakery"
+   ],
+   "product_name": "Sample Coffee Cake",
+   "claims": [
+    "no-added-sugar"
+   ],
+   "ingredients_text": "Cake: atta (whole wheat flour), prebiotic fiber (fructooligosaccharides), edible vegetable oil (sunflower), dark compound no added sugar (maltitol, edible vegetable oil, cocoa solids, emulsifier (soy lecithin), vanillin), cocoa solids 6%, milk solids, coffee, brown rice syrup, corn syrup solids, erythritol, vegetable glycerin, modified starch (INS 1422), baking powder, salt chocolate filling: jaggery, edible vegetable fat, cocoa solids, emulsifier (soy lecithin), vanillin CONTAINS ADDED NATURE IDENTICAL FLAVORS (VANILLA, CHOCOLATE) CONTAINS OLIGOFRUCTOSE (DIETARY FIBER) POLYOLS MAY ALSO HAVE LAXATIVE SIDE EFFECTS",
+   "labels": []
+  },
+  {
+   "quantity": "",
+   "code": "8900000000033",
+   "brands": [
+    "xx:Examplebrand"
+   ],
+   "product_name": "Sample Nut Bites",
+   "claims": [
+    "no-added-sugar"
+   ],
+   "ingredients_text": "Dates, Almonds, Cashew Nuts, Pistachios, Ghee, Honey. ALLERGEN CAUTION: Contains tree nuts",
+   "labels": []
+  },
+  {
+   "quantity": "170ml",
+   "code": "8900000000044",
+   "brands": [
+    "xx:Examplebrand"
+   ],
+   "product_name": "Sample Mango Basil Drink",
+   "claims": [
+    "no-added-sugar"
+   ],
+   "ingredients_text": "Water, Mango Pulp (51%) Apple Juice Concentrate (7%). Flavours (Natural and Nature-Identical), Basil Extract",
+   "labels": []
+  },
+  {
+   "quantity": "",
+   "code": "8900000000055",
+   "brands": [
+    "xx:Examplebrand"
+   ],
+   "product_name": "Sample Kids Cereal",
+   "claims": [
+    "no-added-sugar",
+    "no-preservatives"
+   ],
+   "ingredients_text": "Supergrain blend (sprouted ragi, jowar, rice) (35%), milk solids (30%), oat flour (12%), fruit blend (banana, strawberry) (10%), date powder (9%), skimmed milk powder, beet juice powder, vitamins# and minerals##",
+   "labels": []
+  },
+  {
+   "quantity": "336g",
+   "code": "8900000000066",
+   "brands": [
+    "xx:Examplebrand"
+   ],
+   "product_name": "Sample Choco Pie",
+   "claims": [
+    "no-preservatives"
+   ],
+   "ingredients_text": "CHOCO COVERING (25%) [SUGAR, HYDROGENATED VEGETABLE FAT (PALM), COCOA SOLIDS, MILK SOLIDS, EMULSIFIERS (322,476), ARTIFICIAL FLAVOUR (VANILLA)], WHEAT FLOUR (MAIDA), SUGAR, LIQUID GLUCOSE, HUMECTANTS(420, 422), RAISING AGENTS 1500(ii), 503(ii)]. MILK SOLIDS, DEXTROSE, PRESERVATIVES (202, 281), IODISED SALT, STABILIZERS (407, 406, 440, 401, 461, 415), ACIDITY REGULATOR 1341(i)] AND ARTIFICIAL FLAVOUR (MILK).",
+   "labels": []
+  },
+  {
+   "nutriments": {
+    "carbohydrates_100g": 74.68,
+    "proteins_100g": 8.78,
+    "energy-kcal_100g": 456.69,
+    "fat_100g": 13.65,
+    "sugars_100g": 1.84
+   },
+   "claims": [
+    "high-protein"
+   ],
+   "code": "8900000000077",
+   "product_name": "SAMPLE CHILLI POPCORN",
+   "quantity": "40 gm",
+   "labels": [],
+   "brands": [
+    "xx:Examplebrand"
+   ],
+   "ingredients_text": "POPPED CORN, REFINED EDIBLE PALMOLEIN OIL, IODIZED SALT, SUGAR, SPICES AND CONDIMENTS (CHILI, CORIANDER, GARLIC POWDER, ONION POWDER, MALTODEXTRIN, DRY MANGO POWDER), ACIDITY REGULATOR (E330, E334), FLAVOR ENHANCER (E 627, 631)"
+  },
+  {
+   "quantity": "1 lit",
+   "code": "8900000000088",
+   "brands": [
+    "xx:Examplebrand"
+   ],
+   "product_name": "sample apple vinegar",
+   "claims": [
+    "no-added-sugar"
+   ],
+   "ingredients_text": "*Typical Approximate Value. The Product being natural the Certified Organic Apple Juice Fermented to 4% Acidity, Once opened, please refrigerate and consume within 4 months. Keep the lid tightly closed and store in a cool dry CONTAINS NO ADDED SUGAR, NO ARTIFICIAL COLOUR, NO ARTIFICIAL PRESERVATIVES, NO ADDITIVES OR FLAVOUR place, away from direct sunlight. MANUFACTURED FOR & MARKETED BY EXAMPLE FOODS PRIVATE LIMITED, 1 Sample Road, Example City",
+   "labels": []
+  },
+  {
+   "quantity": "",
+   "code": "8900000000099",
+   "brands": [],
+   "product_name": "Sample Mixed Fruit",
+   "claims": [
+    "no-added-sugar",
+    "no-preservatives"
+   ],
+   "ingredients_text": "sugar",
+   "labels": []
+  }
+ ],
+ "_note": "SYNTHETIC products (invented names, brands and barcodes) written to mirror the shapes of real Open Food Facts records. Used as sanity tests. Not Open Food Facts data."
+}

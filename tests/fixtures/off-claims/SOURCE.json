@@ -1,0 +1,10 @@
+{
+  "source": "off-claims",
+  "file": "tests/fixtures/known-products.json",
+  "repoHead": "200eeeeff2af04076e901979cfae988febf5748a",
+  "sha256": "c2dc803f389525b76c282ee4c1724ed76a46337e8cf855fc5dfb95dac94212a2",
+  "bytes": 4921,
+  "syncedAt": "2026-11-27T09:16:00.211Z",
+  "dirty": false,
+  "note": "SYNTHETIC records (invented names and barcodes). Tests only; not part of extension/."
+}

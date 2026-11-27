@@ -1,0 +1,80 @@
+{
+  "note": "All fixtures are SYNTHETIC: invented products, brands and ASINs, written by scripts/make-fixtures.mjs to mimic the Amazon.in page sections the extension reads. Expected results were written by hand from reading each fixture's ingredient text and applying off-claims docs/RULES.md (rules version 2c405782...). They were not copied from the code's output. A 'term' list is compared as a set, lower case. Cases marked claim injected / nutrition injected add text to a copy of the fixture in memory; the fixture file is not changed.",
+  "fixtures": {
+    "B0SYNTH001": {
+      "mode": "synthetic", "claimTextSource": "injected",
+      "title": "Sunrise Foods Wholegrain Breakfast Muesli ... 700g", "netQuantity": "700.0 Grams",
+      "cases": [
+        { "name": "no claim in the title; a bullet says 'gluten free', which cannot be checked from text", "injectClaims": [], "expect": [{ "claim": "gluten-free", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }] },
+        { "name": "claim injected: No Added Sugar (date syrup and jaggery are added sugars; raisins and cranberries are whole fruit, not flagged)", "injectClaims": ["No Added Sugar"], "ignoreClaims": ["gluten-free"],
+          "expect": [
+            { "claim": "no-added-sugar", "tier": "mismatch", "terms": ["date syrup", "jaggery", "sugar"] }
+          ] },
+        { "name": "claim injected: High Protein; the text says protein 6.0 g per serving", "injectClaims": ["High Protein"], "ignoreClaims": ["gluten-free"],
+          "expect": [{ "claim": "high-protein", "tier": "cannot-check", "reason": "nutrition-basis-unclear", "terms": [] }] }
+      ]
+    },
+    "B0SYNTH002": {
+      "mode": "synthetic", "claimTextSource": "synthetic (refined-sugar claim) and injected (added-sugar claim)",
+      "title": "Orchard Bites Dry Fruit Bites ... No Refined Sugar ... 160g", "netQuantity": "160.0 Grams",
+      "cases": [
+        { "name": "'No Refined Sugar' is never a mismatch and shows nothing; 'Lactose Free' in the title cannot be checked from text", "injectClaims": [], "expect": [{ "claim": "lactose-free", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }] },
+        { "name": "claim injected: No Added Sugar (date paste substitutes for sugar; whole raisins are not flagged)", "injectClaims": ["No Added Sugar"], "ignoreClaims": ["lactose-free"],
+          "expect": [
+            { "claim": "no-added-sugar", "tier": "mismatch", "terms": ["date paste"] }
+          ] }
+      ]
+    },
+    "B0SYNTH003": {
+      "mode": "synthetic", "claimTextSource": "synthetic (No Added Sugar in title, zero added sugar in a bullet)",
+      "title": "Meadow Date Bites ... No Added Sugar (200 g)", "netQuantity": "200.0 Grams",
+      "cases": [
+        { "name": "synthetic page", "injectClaims": [],
+          "expect": [
+            { "claim": "no-added-sugar", "tier": "mismatch", "terms": ["honey"] },
+            { "claim": "high-fibre", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] },
+            { "claim": "gluten-free", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }
+          ] },
+        { "name": "claim injected: High Protein, no protein text on the page", "injectClaims": ["High Protein"], "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free"],
+          "expect": [{ "claim": "high-protein", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] }] },
+        { "name": "claim and nutrition injected: 'Protein 11.6 G' with no basis", "injectClaims": ["High Protein"], "injectNutrition": "Protein 11.6 G", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free"],
+          "expect": [{ "claim": "high-protein", "tier": "cannot-check", "reason": "nutrition-basis-unclear", "terms": [] }] },
+        { "name": "claim and nutrition injected: 'Protein 11.6 G per 100 g' (clears 10.8 g, the 54 g reference, for a 200 g solid)", "injectClaims": ["High Protein"], "injectNutrition": "Protein 11.6 G per 100 g", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free"],
+          "expect": [{ "claim": "high-protein", "tier": "none", "terms": [] }] },
+        { "name": "claim and nutrition injected: 'Protein 10 G per 100 g' (Borderline: passes at 9.2 g, fails 10.8 g)", "injectClaims": ["High Protein"], "injectNutrition": "Protein 10 G per 100 g", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free"],
+          "expect": [{ "claim": "high-protein", "tier": "note", "terms": [], "detail": { "text": "Borderline: protein 10 g per 100 g passes at RDA 46 g (adult woman) but would fail at 54 g (adult man, needs 10.8 g)" } }] },
+        { "name": "claim and nutrition injected: 'Protein 8.9 G per 100 g' (under 9.2 g for a 200 g solid)", "injectClaims": ["High Protein"], "injectNutrition": "Protein 8.9 G per 100 g", "ignoreClaims": ["no-added-sugar", "high-fibre", "gluten-free"],
+          "expect": [{ "claim": "high-protein", "tier": "mismatch", "terms": [], "detail": { "text": "protein 8.9 g per 100 g (needs 9.2 g), RDA 46 g" } }] }
+      ]
+    },
+    "B0SYNTH004": {
+      "mode": "synthetic", "claimTextSource": "synthetic (0% Added Sugar in title)",
+      "title": "Morning Crunch Muesli 0% Added Sugar ... 500g", "netQuantity": "500.0 Grams",
+      "cases": [
+        { "name": "synthetic page: no sugar-substitute in the list; whole brown raisins are not flagged, only the Reg 6(1)(b) disclaimer note",  "injectClaims": [],
+          "expect": [
+            { "claim": "no-added-sugar", "tier": "note", "terms": [] },
+            { "claim": "high-protein", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] },
+            { "claim": "trans-fat-free", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] },
+            { "claim": "high-fibre", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] }
+          ] }
+      ]
+    },
+    "B0SYNTH005": {
+      "mode": "synthetic", "claimTextSource": "synthetic (No Added Sugar in title; 'no artificial preservatives' in a bullet)",
+      "title": "Grain Valley No Added Sugar Muesli ... 700g", "netQuantity": "700.0 Grams",
+      "cases": [
+        { "name": "synthetic page: maltitol and INS 965 are sweeteners (an Info note, never a flag); whole raisins are not flagged (disclaimer note only); no INS 200-299", "injectClaims": [],
+          "expect": [
+            { "claim": "no-added-sugar", "tier": "note", "terms": [] },
+            { "claim": "no-added-sugar", "tier": "info", "terms": ["contains maltitol (a sweetener, not a sugar; compliant)"] },
+            { "claim": "no-preservatives", "tier": "none", "terms": [] },
+            { "claim": "trans-fat-free", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] },
+            { "claim": "high-fibre", "tier": "cannot-check", "reason": "no-nutrition", "terms": [] },
+            { "claim": "low-gi", "tier": "cannot-check", "reason": "needs-lab", "terms": [] },
+            { "claim": "cholesterol", "tier": "cannot-check", "reason": "needs-lab", "terms": [] }
+          ] }
+      ]
+    }
+  }
+}

@@ -1,0 +1,4 @@
+body { font: 14px/1.5 system-ui, sans-serif; margin: 24px; max-width: 960px; color: #1a1a1a; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #c4c7c5; padding: 4px 8px; text-align: left; vertical-align: top; }
+button { font: inherit; }

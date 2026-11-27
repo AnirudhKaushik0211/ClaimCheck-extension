@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "ClaimCheck for Amazon.in",
+  "version": "0.1.0",
+  "description": "Compares food label claims on Amazon.in product pages with the ingredients on the same page. Runs only on your device.",
+  "minimum_chrome_version": "109",
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.amazon.in/dp/*",
+        "https://www.amazon.in/*/dp/*",
+        "https://www.amazon.in/gp/product/*"
+      ],
+      "exclude_matches": [
+        "https://www.amazon.in/gp/cart/*",
+        "https://www.amazon.in/gp/buy/*",
+        "https://www.amazon.in/gp/css/*",
+        "https://www.amazon.in/gp/your-account/*",
+        "https://www.amazon.in/ap/*",
+        "https://www.amazon.in/*/checkout/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_title": "ClaimCheck",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" }
+  },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  }
+}

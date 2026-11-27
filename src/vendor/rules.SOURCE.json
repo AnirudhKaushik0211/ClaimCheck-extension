@@ -1,0 +1,10 @@
+{
+  "source": "off-claims",
+  "file": "src/rules.mjs",
+  "repoHead": "200eeeeff2af04076e901979cfae988febf5748a",
+  "fileLastCommit": "ebe7fbafe0fbb04ab7301d08587400a93895c03b",
+  "sha256": "2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929",
+  "bytes": 45910,
+  "syncedAt": "2026-11-27T09:16:00.211Z",
+  "dirty": false
+}

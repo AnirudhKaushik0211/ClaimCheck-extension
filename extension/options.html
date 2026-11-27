@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ClaimCheck feedback</title>
+<link rel="stylesheet" href="options.css">
+</head>
+<body>
+<h1>ClaimCheck feedback</h1>
+<p>Stored only in this browser. Nothing is sent anywhere.</p>
+<p>
+  <button type="button" id="export" disabled>Export JSON</button>
+  <button type="button" id="clear" disabled>Clear all</button>
+  <button type="button" id="retry" hidden>Retry</button>
+</p>
+<p id="message" role="status"></p>
+<p id="skipped"></p>
+<p id="empty" hidden>No feedback saved yet</p>
+<table id="table" hidden>
+  <thead><tr><th>Date</th><th>ASIN</th><th>Claim</th><th>Result</th><th>Reason</th><th>Note</th><th></th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<script src="options.js"></script>
+</body>
+</html>
