@@ -1,6 +1,6 @@
 {
   "name": "claimcheck-extension",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "Local-only browser extension: checks food claims against ingredients on Amazon.in product pages.",
   "type": "module",

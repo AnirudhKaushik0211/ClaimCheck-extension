@@ -71,7 +71,7 @@ test('page with a nested list and a complete pack list with honey: alert, pack-o
   await tick();
   finish(chrome.ports[0], [pack('Ingredients: Whole Grains (Rolled Oats, Ragi Flakes, Jowar Flakes), Dry Fruits (Black Raisin, Cranberry, Almonds), Honey.')]);
   await tick();
-  assert.match(r.shadow.querySelector('.alert').textContent, /Page and pack ingredients differ/);
+  assert.match(r.shadow.querySelector('.alert').textContent, /Page ingredients vs pack image: they differ/);
   assert.match(r.shadow.querySelector('.alert').textContent, /On the pack image, not in the page text: Honey/);
   assert.equal(r.shadow.querySelector('.partialnote'), null);
 });
@@ -108,7 +108,7 @@ test('a pending nutrient claim shows Checking pack images under its own headline
   const text = () => r.shadow.textContent;
   assert.match(r.shadow.querySelector('button.pill').textContent, /Checking pack images/);
   assert.ok(r.shadow.querySelector('[data-cc-bucket="pending"]'), 'pending bucket while the job runs');
-  assert.doesNotMatch(text(), /Cannot check: nutrition not on page/);
+  assert.doesNotMatch(text(), /no nutrition values on this page/);
   assert.match(text(), /Title mentions "25g"; basis not stated/);
   finish(chrome.ports[0], [pack('Ingredients: Oats.')]);
   await tick();

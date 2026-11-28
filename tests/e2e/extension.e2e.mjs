@@ -161,7 +161,7 @@ for (const channel of CHANNELS) {
       assert.equal(await pill.innerText(), 'ClaimCheck: 1 possible mismatch');
       await pill.click();
       const msg = await page.locator('p.msg').first().innerText();
-      assert.match(msg, /^Possible mismatch: label says 'No Added Sugar', ingredients list '.*Date Syrup.*', '.*Jaggery.*'/);
+      assert.match(msg, /^Label says 'No Added Sugar'.* \u2014 but ingredients list '.*Date Syrup.*', '.*Jaggery.*'/);
       assert.deepEqual((await page.locator('p.msg').first().locator('mark').allInnerTexts()).slice(0, 2).sort(), ['Date Syrup', 'Jaggery']);
       const rule = await page.locator('details.rule').first().evaluate((e) => e.textContent);
       assert.match(rule, /Reg 6\(1\)\(a\)\(i\)-\(iv\) and 6\(1\)\(b\)/);
@@ -177,9 +177,12 @@ for (const channel of CHANNELS) {
       assert.equal(await p1.locator('.block.mismatch').count(), 0);
       await p1.locator('button.pill').click();
       await expandNotCheckable(p1);
-      assert.deepEqual(await p1.locator('p.msg').allInnerTexts(), ['Cannot check: nutrition not on page', 'Cannot check from label text: lactose must not exceed 0.1 per cent., a lab test.']);
+      const lm = await p1.locator('p.msg').allInnerTexts();
+      assert.equal(lm.length, 2);
+      assert.match(lm[0], /^Can't check '.*' from page text \u2014 no nutrition values on this page\.$/);
+      assert.match(lm[1], /^Can't check 'Lactose Free' from page text \u2014 lactose must not exceed 0\.1 per cent\., a lab test\.$/);
       const p2 = await open('/dp/B0SYNTH003');
-      assert.match(await p2.locator('p.msg').first().innerText(), /label says 'No Added Sugar', ingredients list 'Honey'/);
+      assert.match(await p2.locator('p.msg').first().innerText(), /Label says 'No Added Sugar'.* \u2014 but ingredients list 'Honey'/);
       const p3 = await open('/dp/B0SYNTH004');
       assert.equal(await p3.locator('button.pill').innerText(), 'ClaimCheck: 1 note');
       const p4 = await open('/dp/B0SYNTH005');
@@ -188,7 +191,7 @@ for (const channel of CHANNELS) {
       const p5 = await open('/dp/SWEET00000');
       assert.equal(await p5.locator('button.pill').innerText(), 'ClaimCheck: \u2713 1 check passed');
       await p5.locator('button.pill').click();
-      assert.match(await p5.locator('.block.info p.msg').innerText(), /Contains sucralose \(a sweetener, not a sugar; compliant\)\. Contains maltitol \(a sweetener, not a sugar; compliant\)/);
+      assert.match(await p5.locator('.block.info p.msg').innerText(), /ingredients contain 'sucralose', 'maltitol' \(a sweetener, not a sugar\)\./);
       assert.equal(await p5.locator('.block.mismatch').count(), 0);
       for (const p of [p1, p2, p3, p4, p5]) await p.close();
     });
@@ -218,7 +221,7 @@ for (const channel of CHANNELS) {
       const p2 = await open('/dp/B0SYNTH021');
       await p2.locator('button.pill').click();
       assert.ok((await p2.locator('.chip').allInnerTexts()).includes('Description'));
-      assert.match(await p2.locator('.panel').innerText(), /Descriptions sometimes cover other variants; check the pack\./);
+      assert.match(await p2.locator('.panel').innerText(), /This claim appears only in the description, which sometimes covers other variants\./);
       await p1.close(); await p2.close();
     });
     test('in-page navigation to another ASIN replaces the badge once', async (t) => {
@@ -239,7 +242,7 @@ for (const channel of CHANNELS) {
       await page.locator('button.pill').click();
       await waitShadow(page, /Read from pack image \(OCR\) \u2014 may contain errors/);
       const text = await shadowText(page);
-      assert.match(text, /Possible mismatch \(from image\): label says 'No Added Sugar', ingredients list '.*Jaggery/i);
+      assert.match(text, /Possible mismatch \(from image\)[\s\S]*Label says 'No Added Sugar'.* \u2014 but ingredients list '.*Jaggery/i);
       assert.match(await page.locator('pre.snip').first().innerText(), /Jaggery/i);
       assert.match(text, /Quick read|Refined read/);
       assert.equal(imageRequests.length - n0, 1);
@@ -285,7 +288,7 @@ for (const channel of CHANNELS) {
       const n0 = imageRequests.length;
       const page = await open('/dp/B0SYNTH033');
       await page.locator('button.pill').click();
-      await waitShadow(page, /Ingredients match pack|Page and pack ingredients differ/);
+      await waitShadow(page, /Ingredients match pack|Page ingredients vs pack image/);
       assert.equal(imageRequests.length - n0, 1, 'one image read for the comparison');
       await opt.locator('#autoRead').check();
       await opt.waitForTimeout(200);
@@ -295,9 +298,9 @@ for (const channel of CHANNELS) {
       if (skipIfNotLoaded(t)) return;
       const page = await open('/dp/B0SYNTH033');
       await page.locator('button.pill').click();
-      await waitShadow(page, /Page and pack ingredients differ/);
+      await waitShadow(page, /Page ingredients vs pack image/);
       const text = await shadowText(page);
-      assert.match(text, /Page and pack ingredients differ \(read by OCR \u2014 check the photo\)/);
+      assert.match(text, /Page ingredients vs pack image: they differ \(read by OCR; check the photo\)\./);
       assert.match(text, /On the pack image, not in the page text: Honey/i);
       assert.ok(!/inaccurate/i.test(text));
       assert.equal(await page.locator('.block.mismatch').count(), 0, 'not a rules finding');
@@ -309,7 +312,7 @@ for (const channel of CHANNELS) {
       await page.locator('button.pill').click();
       await waitShadow(page, /Pack ingredients read only in part; not compared/);
       const text = await shadowText(page);
-      assert.ok(!/Page and pack ingredients differ/.test(text));
+      assert.ok(!/Page ingredients vs pack image/.test(text));
       assert.ok(!/In the page text, not on the pack image/.test(text));
       assert.equal(await page.locator('button.pill[data-cc-differ]').count(), 0);
       await page.close();
@@ -320,7 +323,7 @@ for (const channel of CHANNELS) {
       assert.equal(await page.locator('button.pill').innerText(), 'ClaimCheck: \u2713 1 check passed');
       await page.locator('button.pill').click();
       const text = await shadowText(page);
-      assert.match(text, /No conflict found/);
+      assert.match(text, /no conflict found in the nutrition on this page/);
       assert.ok(!/Title mentions/.test(text));
       await page.close();
     });
@@ -329,11 +332,11 @@ for (const channel of CHANNELS) {
       const n0 = imageRequests.length;
       const page = await open('/dp/B0SYNTH034');
       await page.locator('button.pill').click();
-      await waitShadow(page, /Consistent with claim[\s\S]*Consistent with claim/);
-      await waitShadow(page, /Ingredients match pack|Page and pack ingredients differ/);
+      await waitShadow(page, /which meets the limit[\s\S]*which meets the limit/);
+      await waitShadow(page, /Ingredients match pack|Page ingredients vs pack image/);
       const text = await shadowText(page);
-      assert.match(text, /Consistent with claim \(read from pack \u2014 check the photo\): label says 'Trans Fat Free'; pack image shows trans fat 0 g per 100 g\./);
-      assert.match(text, /Consistent with claim \(read from pack \u2014 check the photo\): label says 'Cholesterol Free'; pack image shows cholesterol 0 mg per 100 g\./);
+      assert.match(text, /\u2713 Label says 'Trans Fat Free'.* \u2014 pack image shows trans fat 0 g per 100 g, which meets the limit\./);
+      assert.match(text, /\u2713 Label says 'Cholesterol Free'.* \u2014 pack image shows cholesterol 0 mg per 100 g, which meets the limit\./);
       assert.match(text, /Read on the pack: "Trans fat 0 ?g/);
       const rows = await page.locator('details.packnut tr').allInnerTexts();
       const norm = rows.map((r) => r.replace(/\s+/g, ' ').trim());
@@ -348,9 +351,9 @@ for (const channel of CHANNELS) {
       if (skipIfNotLoaded(t)) return;
       const page = await open('/dp/B0SYNTH035');
       await page.locator('button.pill').click();
-      await waitShadow(page, /Pack shows "Contains naturally occurring sugars"|not found on the page or the pack images read/);
+      await waitShadow(page, /the pack image shows 'Contains naturally occurring sugars'|was not found on the page or the pack images read/);
       const text = await shadowText(page);
-      assert.match(text, /Pack shows "Contains naturally occurring sugars" \(read by OCR; check the image\)\./);
+      assert.match(text, /the pack image shows 'Contains naturally occurring sugars' \(read by OCR\)\./);
       assert.equal(await page.locator('.block.mismatch').count(), 0);
       await page.close();
     });
@@ -382,7 +385,7 @@ for (const channel of CHANNELS) {
       assert.match(download.suggestedFilename(), /^claimcheck-feedback-\d{4}-\d{2}-\d{2}\.json$/);
       const data = JSON.parse(readFileSync(await download.path(), 'utf8'));
       assert.equal(data.schema, 'claimcheck-feedback/2');
-      assert.equal(data.extensionVersion, '0.3.2');
+      assert.equal(data.extensionVersion, '0.3.3');
       assert.equal(data.rulesSource.source, 'off-claims');
       assert.match(data.rulesSource.commit, /^[0-9a-f]{40}$/);
       assert.equal(data.records.length, 1);
@@ -402,8 +405,8 @@ for (const channel of CHANNELS) {
         assert.match(await page.locator('button.pill').innerText(), /^ClaimCheck: 1 possible mismatch$/, path);
         await page.locator('button.pill').click();
         const msg = await page.locator('.block.mismatch p.msg').first().innerText();
-        assert.match(msg, /^Apparent inconsistency: label says '/, path);
-        assert.match(msg, /This may have an explanation/);
+        assert.match(msg, /^Label says '.*' .*\u2014 but /, path);
+        assert.doesNotMatch(await shadowText(page), /This may have an explanation|vegan or natural version/);
         assert.doesNotMatch(await shadowText(page), /\b(?:false|lying|fraud|misleading|illegal)\b/i);
         await page.close();
       }
@@ -416,7 +419,7 @@ for (const channel of CHANNELS) {
       assert.equal(await org.locator('.block.mismatch').count(), 0);
       await org.locator('button.pill').click();
       await expandNotCheckable(org);
-      assert.match(await org.locator('p.msg').first().innerText(), /^Cannot check from page text: organic status rests on certification under NPOP or PGS-India/);
+      assert.match(await org.locator('p.msg').first().innerText(), /^Can't check '.*Organic' from page text \u2014 organic status rests on certification under NPOP or PGS-India/i);
       await org.close();
     });
     test('panel layout: vegan pass shows a consistent headline and a passed badge; organic-only says Nothing checkable; mismatch says possible mismatch', async (t) => {
@@ -425,7 +428,7 @@ for (const channel of CHANNELS) {
       const ok = await open('/dp/B0SYNTH053');
       assert.equal(await ok.locator('button.pill').innerText(), 'ClaimCheck: \u2713 1 check passed');
       await ok.locator('button.pill').click();
-      assert.match(await ok.locator('.group p.msg').first().innerText(), /^No conflict found: label says '100% Vegan'/);
+      assert.match(await ok.locator('.group p.msg').first().innerText(), /^\u2713 Label says '100% Vegan'/);
       assert.equal(await ok.locator('p.unverified').innerText(), 'Not checkable from text: vegan logo, animal testing');
       assert.equal(await ok.locator('details.rule').first().evaluate((d) => d.open), false);
       assert.equal(await ok.locator('p.msg', { hasText: 'Cannot check' }).count(), 0, 'no Cannot check headline for a passed claim');

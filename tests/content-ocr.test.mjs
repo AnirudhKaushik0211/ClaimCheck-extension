@@ -46,7 +46,8 @@ test('claim with no page ingredients: reading starts by itself, shows progress, 
   port.emit(pack('INGREDIENTS: Oats, Jaggery, Palm Oil, Salt, Cocoa', 50));
   port.emit({ type: 'found', index: 1 });
   assert.match(r.shadow.textContent, /Quick read \(lower accuracy\)/);
-  assert.match(msgs(r)[0], /^Possible mismatch \(from image\): label says 'No Added Sugar'/);
+  assert.match(msgs(r)[0], /^Label says 'No Added Sugar'.* \u2014 but ingredients list/);
+  assert.equal(r.shadow.querySelector('p.tag').textContent, 'Possible mismatch (from image)');
   const host = r.document.querySelector('[data-claimcheck="host"]');
   port.emit(pack('INGREDIENTS: Oats, Jaggery, Palm Oil, Salt, Cocoa', 80, 2));
   port.emit({ type: 'done', found: true });
@@ -66,7 +67,7 @@ test('nothing found: neutral wording, never "no mismatch"; negative result is ca
   finish(chrome.ports[0], [pack('just a banner')], false);
   await tick();
   assert.match(r.shadow.textContent, /Could not find an ingredients list in pack images \u2014 could not verify/);
-  assert.ok(!/No conflict found/.test(r.shadow.textContent));
+  assert.ok(!/no conflict found/.test(r.shadow.textContent));
   assert.equal(chrome.store['ocr:img:B0SYNTHimg1'].reads.p1.text, 'just a banner', 'an image with nothing found is cached too');
 });
 test('low-confidence OCR text never produces "no conflict"', async () => {
@@ -75,8 +76,8 @@ test('low-confidence OCR text never produces "no conflict"', async () => {
   await tick();
   finish(chrome.ports[0], [pack('Ingredients: Oats, Almonds, Walnuts, Salt, Cocoa', 55)]);
   await tick();
-  assert.ok(!/No conflict found/.test(r.shadow.textContent));
-  assert.match(r.shadow.textContent, /Could not verify: the pack image text was read with low confidence/);
+  assert.ok(!/no conflict found/.test(r.shadow.textContent));
+  assert.match(r.shadow.textContent, /Can't verify 'No Preservatives' \u2014 the pack image text was read with low confidence/);
 });
 test('Auto-read pack images off: no image request, a Read pack images button that works', async () => {
   const chrome = chromeWithPorts({ settings: { autoRead: false } });
@@ -92,7 +93,7 @@ test('cache: a positive entry skips OCR; a negative entry skips OCR and says so'
   const r = runContent(page('Muesli No Added Sugar', ''), url(), { chrome: pos });
   await tick();
   assert.equal(pos.ports.length, 0);
-  assert.match(msgs(r)[0], /^Possible mismatch \(from image\)/);
+  assert.equal(r.shadow.querySelector('p.tag').textContent, 'Possible mismatch (from image)');
   const neg = chromeWithPorts({ 'ocr:img:B0SYNTHimg1': { ts: Date.now(), reads: { p1: { text: 'a banner', confidence: 90 } } } });
   const r2 = runContent(page('Muesli No Added Sugar', ''), url(), { chrome: neg });
   await tick();
@@ -158,7 +159,7 @@ test('page text present, a claim and Auto-compare on: compare runs by itself; ho
   await tick();
   assert.equal(chrome.ports.length, 1, 'compare starts automatically when Auto-compare is on');
   const before = msgs(r);
-  assert.match(before[0], /^No conflict found/);
+  assert.match(before[0], /^\u2713 Label says/);
   finish(chrome.ports[0], [pack(PACK_WITH_HONEY, 50)]);
   await tick();
   assert.ok(!r.shadow.querySelector('.alert'), 'quick read with low confidence: no alert yet');
@@ -176,12 +177,12 @@ test('compare with a refined read raises the alert, lists terms on one side only
   await tick();
   const alert = r.shadow.querySelector('.alert');
   assert.ok(alert);
-  assert.match(alert.textContent, /Page and pack ingredients differ \(read by OCR \u2014 check the photo\)/);
+  assert.match(alert.textContent, /Page ingredients vs pack image: they differ \(read by OCR; check the photo\)\./);
   assert.match(alert.textContent, /On the pack image, not in the page text: Honey/);
   assert.match(alert.textContent, /gallery image 1/);
   assert.match(r.shadow.querySelector('.pill').textContent, /page and pack differ/);
   assert.equal(r.shadow.querySelector('.pill').getAttribute('data-cc-top'), 'pass', 'not a rules finding');
-  assert.ok(/^No conflict found/.test(msgs(r).find((m) => /label says/.test(m))), 'rule results unchanged');
+  assert.ok(/^\u2713/.test(msgs(r).find((m) => /abel says/.test(m))), 'rule results unchanged');
   assert.ok(!/inaccurate/i.test(r.shadow.textContent));
   assert.equal(r.shadow.querySelectorAll('.block.mismatch').length, 0);
 });
@@ -259,14 +260,14 @@ test('nutrient claims Cannot check on the page: the pack read looks for the nutr
   assert.equal(chrome.ports.length, 1, 'auto-read runs for the nutrient claims even with Auto-compare off');
   assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent[0].want)), { ingredients: true, nutrition: true, disclaimer: false });
   assert.match(r.shadow.textContent, /Checking pack images\u2026/, 'a pending claim shows under its own headline');
-  assert.doesNotMatch(r.shadow.textContent, /Cannot check: cholesterol needs a declared value/, 'not Cannot check while the job is running');
+  assert.doesNotMatch(r.shadow.textContent, /no declared cholesterol value/, 'not Cannot check while the job is running');
   const sourceLines = [...new Set([...r.shadow.querySelectorAll('.chip')].map((c) => c.parentNode.textContent))];
   assert.deepEqual(sourceLines, ['Product details: Specialty', 'Product details: Specialty \u00b7 Description'], 'sources are deduped and joined with a middle dot');
   finish(chrome.ports[0], [labelText()]);
   await tick();
   const m = msgs(r);
-  assert.ok(m.includes("Consistent with claim (read from pack \u2014 check the photo): label says 'Trans Fat Free'; pack image shows trans fat 0 g per 100 g."), m.join(' | '));
-  assert.ok(m.includes("Consistent with claim (read from pack \u2014 check the photo): label says 'Cholesterol Free'; pack image shows cholesterol 0 mg per 100 g."), m.join(' | '));
+  assert.ok(m.some((x) => /^\u2713 Label says 'Trans Fat Free'.* \u2014 pack image shows trans fat 0 g per 100 g, which meets the limit\.$/.test(x)), m.join(' | '));
+  assert.ok(m.some((x) => /^\u2713 Label says 'Cholesterol Free'.* \u2014 pack image shows cholesterol 0 mg per 100 g, which meets the limit\.$/.test(x)), m.join(' | '));
   assert.match(r.shadow.textContent, /Read on the pack: "Trans fat 0 g 0" \(gallery image 1\)/);
   assert.ok(byText(r, 'Open the pack image'));
   assert.match(r.shadow.querySelector('.pill').textContent, /checks passed \(pack read by OCR\)/);
@@ -305,7 +306,7 @@ test('matrix (c) Auto-read on, Auto-compare off: validation reads nutrition; no 
   assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent[0].want)), { ingredients: true, nutrition: true, disclaimer: false });
   finish(chrome.ports[0], [labelText()]);
   await tick();
-  assert.ok(msgs(r).some((x) => /read from pack/.test(x)));
+  assert.ok(msgs(r).some((x) => /pack image shows/.test(x)));
 });
 test('matrix (d) both off: no automatic OCR; a click reads everything', async () => {
   const chrome = chromeWithPorts({ settings: { autoRead: false, autoCompare: false } });
@@ -322,8 +323,8 @@ test('pack nutrition rows below the confidence floor are not used: the claims st
   await tick();
   finish(chrome.ports[0], [labelText(60)]);
   await tick();
-  assert.ok(!/Consistent with claim/.test(r.shadow.textContent));
-  assert.match(r.shadow.textContent, /Cannot check: nutrition not on page/);
+  assert.ok(!/which meets the limit/.test(r.shadow.textContent));
+  assert.match(r.shadow.textContent, /no nutrition values on this page/);
   assert.match(r.shadow.textContent, /No nutrition table was read clearly from the pack images\./);
   assert.equal(r.shadow.querySelector('details.packnut'), null);
 });
@@ -336,14 +337,14 @@ test('Reg 6(1)(b): the pack read searches all gallery text for the statement; fo
   finish(chrome.ports[0], [pack('Best before 6 months. CONTALNS NATURALY OCCURING SUGARS', 80)], false);
   await tick();
   const note = msgs(r).find((x) => /^Note:/.test(x));
-  assert.match(note, /Pack shows "Contains naturally occurring sugars" \(read by OCR; check the image\)\./);
+  assert.match(note, /the pack image shows 'Contains naturally occurring sugars' \(read by OCR\)\./);
   assert.match(r.shadow.textContent, /Read from gallery image 1\./);
   const c2 = chromeWithPorts({ settings: { autoCompare: false } });
   const r2 = runContent(sugarPage, url('B0SYNTH054'), { chrome: c2 });
   await tick();
   finish(c2.ports[0], [pack('Best before 6 months', 80)], false);
   await tick();
-  assert.match(msgs(r2).find((x) => /^Note:/.test(x)), /not found on the page or the pack images read \(OCR may miss small text\)/);
+  assert.match(msgs(r2).find((x) => /^Note:/.test(x)), /not found on the page or the pack images read\./);
   assert.equal(r2.shadow.querySelectorAll('.block.mismatch').length, 0, 'never a mismatch');
 });
 test('assessDifference: Farmley-like pack-only honey, synonyms, plurals, OCR noise, thresholds', () => {

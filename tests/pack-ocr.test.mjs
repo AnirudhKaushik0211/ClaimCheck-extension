@@ -6,7 +6,7 @@ import { findDisclaimer, editDistance, isNutritionHit } from '../src/ocr-hits.mj
 import { largestImageUrl } from '../src/image-allow.mjs';
 import { needsRetry, retryOptions, hitsIn } from '../src/offscreen.mjs';
 import { layoutOf } from '../src/ocr-engine.mjs';
-import { resultSentence, STRINGS, footerText, packNutritionRows, valuesDiffer } from '../src/ui.mjs';
+import { resultSentence, resultMessage, STRINGS, footerText, packNutritionRows, valuesDiffer } from '../src/ui.mjs';
 import { OCR_CONFIG } from '../src/ocr-config.mjs';
 import { pageWording } from '../src/evaluate.mjs';
 
@@ -145,15 +145,16 @@ test('layout: lines with confidence, median word height and the largest block, m
 const base = { claimPhrase: 'Trans Fat Free', claimSources: ['Product details: Specialty'], terms: [] };
 test('wording: pack-read results, cholesterol, the Reg 6(1)(b) variants and the footer', () => {
   assert.deepEqual(resultSentence({ ...base, tier: 'none', check: 'nutrition', fromPack: { imageIndex: 2, rows: [] }, viaOcr: true, detail: { text: 'trans fat 0 g per 100 g' } }),
-    ["Consistent with claim (read from pack \u2014 check the photo): label says 'Trans Fat Free'; pack image shows trans fat 0 g per 100 g."]);
+    ["\u2713 Label says 'Trans Fat Free' (Product details: Specialty) \u2014 pack image shows trans fat 0 g per 100 g, which meets the limit."]);
   assert.deepEqual(resultSentence({ ...base, tier: 'mismatch', check: 'nutrition', fromPack: { imageIndex: 2, rows: [] }, viaOcr: true, detail: { text: 'trans fat 1.5 g per 100 g or 100 ml (needs less than 1 g)' } }),
-    ["Possible mismatch (from image): label says 'Trans Fat Free', pack image shows trans fat 1.5 g per 100 g or 100 ml (needs less than 1 g). Check the pack photo."]);
+    ["Label says 'Trans Fat Free' (Product details: Specialty) \u2014 but the pack image shows trans fat 1.5 g per 100 g or 100 ml (needs less than 1 g)."]);
   assert.deepEqual(resultSentence({ ...base, claimPhrase: 'Cholesterol Free', tier: 'cannot-check', reason: 'needs-declared-value' }),
-    ['Cannot check: cholesterol needs a declared value (at most 5 mg per 100 g for "free", 20 mg for "low"); none on this page']);
+    ["Can't check 'Cholesterol Free' from page text \u2014 no declared cholesterol value on this page (needs at most 5 mg per 100 g for \"free\", 20 mg for \"low\")."]);
   const note = (kind) => resultSentence({ ...base, claimPhrase: 'No Added Sugar', tier: 'note', detail: { text: 'x', kind } })[0];
-  assert.equal(note('disclaimer-pack'), `Note: label says 'No Added Sugar'. ${STRINGS.disclaimerPack} Check the pack photo.`);
-  assert.equal(STRINGS.disclaimerPack, 'Pack shows "Contains naturally occurring sugars" (read by OCR; check the image).');
-  assert.match(note('disclaimer-none'), /was not found on the page or the pack images read \(OCR may miss small text\)\./);
+  assert.equal(note('disclaimer-pack'), "Note: label says 'No Added Sugar' (Product details: Specialty) \u2014 the pack image shows 'Contains naturally occurring sugars' (read by OCR).");
+  assert.equal(STRINGS.disclaimerPack, "The pack image shows 'Contains naturally occurring sugars' (read by OCR).");
+  assert.match(resultMessage({ ...base, claimPhrase: 'No Added Sugar', tier: 'note', detail: { text: 'x', kind: 'disclaimer-none' } }).why, /OCR may miss small text\./);
+  assert.match(note('disclaimer-none'), /was not found on the page or the pack images read\./);
   assert.equal(footerText({ rulesSha256: '2c4057825219c3d623c461e8371b15069eea1b1866471dbc73ae2b61c974a929', rulesCommit: 'ebe7fba' }), 'Text only. Not legal advice. Rules: ClaimCheck rules 2c40578.');
   for (const s of Object.values(STRINGS)) assert.ok(!/\bOFF\b|Open Food Facts|off-claims/.test(s), s);
   assert.equal(pageWording('Cannot check: no energy value on OFF for the "not more than 10% of energy" condition'), 'Cannot check: no energy value on this page for the "not more than 10% of energy" condition');

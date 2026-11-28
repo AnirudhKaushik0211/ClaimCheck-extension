@@ -22,8 +22,8 @@ export const STRINGS = {
   rdaNote: 'Protein reference: the regulation names no reference person. ICMR-NIN 2020 (0.83 g per kg per day) gives about 46 g for an adult woman and about 54 g for an adult man. ClaimCheck uses 46 g to decide a possible mismatch, which gives the claim the benefit of the doubt, and shows a Borderline note when a product passes at 46 g but fails at 54 g.',
   disclaimer: 'The page text does not show the statement "CONTAINS NATURALLY OCCURRING SUGARS" that Reg 6(1)(b) asks for when sugars are naturally present. It may be on the pack.',
   footer: 'Text only. Not legal advice.',
-  descriptionCaution: 'Descriptions sometimes cover other variants; check the pack.',
-  imageCaution: 'Read from a pack image (OCR); it may contain errors.',
+  descriptionCaution: 'This claim appears only in the description, which sometimes covers other variants.',
+  imageCaution: 'Read from the pack image by OCR; it may contain errors.',
   reading: 'Reading pack images',
   refining: 'Refining the read of the ingredients image',
   quickRead: 'Quick read (lower accuracy)',
@@ -46,14 +46,15 @@ export const STRINGS = {
   checkingPack: 'Checking pack images\u2026',
   partialRead: 'Pack ingredients read only in part; not compared',
   differsTag: 'differs',
-  disclaimerPack: 'Pack shows "Contains naturally occurring sugars" (read by OCR; check the image).',
+  disclaimerPack: 'The pack image shows \'Contains naturally occurring sugars\' (read by OCR).',
   disclaimerNone: 'The statement "CONTAINS NATURALLY OCCURRING SUGARS" that Reg 6(1)(b) asks for when sugars are naturally present was not found on the page or the pack images read (OCR may miss small text).',
   rulesLabel: 'ClaimCheck rules',
   differs: 'Differs from pack text read by OCR. OCR may contain errors; check the photo.',
   sameAsPack: 'No differences found against the pack text read by OCR. OCR may contain errors; check the photo.',
   onPack: 'On the pack image, not in the page text:',
   onPage: 'In the page text, not on the pack image:',
-  packDiffer: 'Page and pack ingredients differ (read by OCR — check the photo)',
+  packDiffer: 'Page ingredients vs pack image: they differ (read by OCR; check the photo).',
+  packDifferWhy: 'The page text and the pack should list the same ingredients; the claims above were checked against the page text.',
   openImage: 'Open the pack image',
   why: 'Why / rule used',
   notCheckable: 'Not checkable from page text',
@@ -106,6 +107,7 @@ button:focus-visible, summary:focus-visible, input:focus-visible, textarea:focus
 .mismatch .sym { background: #fde7d9; border-color: #9a3b00; color: #6b2800; }
 .note .sym, .info .sym { background: #e8f0fe; border-color: #0b57d0; color: #0b3d91; }
 .msg { margin: 0; }
+.tag { margin: 0 0 2px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: #6b2800; }
 .small { font-size: 12px; color: #404040; margin: 4px 0 0; }
 mark { background: #ffe08a; color: #000; padding: 0 2px; border-radius: 2px; }
 details { margin-top: 6px; font-size: 12px; }
@@ -116,7 +118,7 @@ summary { cursor: pointer; }
 .actions { display: flex; gap: 6px; }
 .group { border-top: 1px solid #c4c7c5; padding-top: 6px; margin-top: 6px; }
 .group .block { border-top: 0; padding: 4px 0; }
-.block.none .sym { background: #eaf6ee; border-color: #1e6b35; color: #14532d; }
+.block.none .sym { display: none; }
 .unverified { font-style: italic; }
 details.notcheck, details.minor { border-top: 1px solid #c4c7c5; padding-top: 6px; margin-top: 6px; }
 .claimhead { font-size: 13px; margin: 0 0 4px; }
@@ -165,41 +167,140 @@ function termParts(terms, withKind) {
   return parts;
 }
 
-const APPARENT_NONE = {
-  vegan: 'No animal-derived ingredient found in the page text.',
-  natural: 'The ingredient list is consistent with this wording.',
-  pure: 'The ingredient list is consistent with this wording.',
-  fresh: 'The ingredient list does not suggest processing.'
+const flat = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.mark)).join('');
+const stripDot = (s) => String(s || '').replace(/\.\s*$/, '');
+const srcLabel = (r) => { const s = [...new Set(r.claimSources || [])]; return s.length ? ` (${s.join(', ')})` : ''; };
+const labelSays = (r) => `label says '${r.claimPhrase}'${srcLabel(r)}`;
+const LabelSays = (r) => `Label says '${r.claimPhrase}'${srcLabel(r)}`;
+/** The clause to cite in one line, taken from the rule's citation (for example "Schedule I item 2" or "Reg 6(3)"). */
+function clauseOf(r) {
+  const m = /(Schedule [IV]+ item \d+|Reg \d+(?:\([a-z0-9]+\))*)/.exec((r.rule && r.rule.citation) || '');
+  return m ? m[1] : '';
+}
+const WHY = {
+  'no-added-sugar': "FSSAI allows 'no added sugar' only if no sugars (sugar, jaggery, honey, syrups) and no sugar-containing ingredients (jam, sweetened chocolate) are added (Reg 6(1)(a)).",
+  'no-preservatives': "FSSAI allows 'no preservatives' only if none was added and none comes in through an ingredient (Reg 6(3)).",
+  'no-added-salt': "FSSAI allows 'no added salt' only if no sodium salts, and no ingredient that contains them, are added (Reg 6(2)).",
+  vegan: 'A vegan food has nothing of animal origin in it or used at any stage of making it (Vegan Foods Regulations, Reg 2(1)(a)).',
+  'natural:composite': "FSSAI allows 'natural' only for a single food with nothing added; a mixed food may say 'made from natural ingredients' only if every ingredient qualifies (Schedule V, item 1).",
+  'natural:synthetic': "'Made from natural ingredients' needs every ingredient to come from a natural source; synthetic or artificial ones do not qualify (Schedule V, item 1(c)).",
+  'natural:barred': 'Schedule V item 1 (second proviso) bars this kind of phrase on a label.',
+  'pure:compound': "FSSAI allows 'pure' only for a single-ingredient food with nothing added; a compound food may say 'made with pure ingredients' only if every ingredient is pure (Schedule V, item 3).",
+  fresh: "FSSAI allows 'fresh' only for food not processed beyond washing, peeling, chilling, trimming, cutting or irradiation up to 1 kGy; 'frozen from fresh' is allowed (Schedule V, item 2).",
+  'high-protein': "FSSAI allows 'high protein' only at 20% of the RDA per 100 g (9.2 g with the 46 g reference), or on one of the other listed bases (Schedule I item 11).",
+  'protein-source': "FSSAI allows 'source of protein' only at 10% of the RDA per 100 g (4.6 g with the 46 g reference), or on one of the other listed bases (Schedule I item 11)."
 };
-const APPARENT_EXPLAIN = 'This may have an explanation, such as a different variant or a vegan or natural version of the product.';
-/** Wording for the claim families (vegan, natural, pure, fresh): an apparent inconsistency, never an accusation. */
-function apparentSentence(r, q) {
+const NOTE_WHY = {
+  'no-added-sugar': 'These ingredients are sugar-like or borderline, and the rule does not clearly count them as added sugar (Reg 6(1)(a)).',
+  'no-preservatives': 'These ingredients act as preservatives in some products and not in others (Reg 6(3)).',
+  'no-added-salt': 'These ingredients may contain sodium salts (Reg 6(2)).'
+};
+/** One line of rule text: the first sentence of the rule, plus its clause. */
+function ruleLine(r) {
+  if ((r.claim === 'high-protein' || r.claim === 'protein-source') && r.check === 'nutrition') return WHY[r.claim];
+  const t = (r.rule && r.rule.text) || '';
+  const first = /^(.+?\.)(?:\s|$)/.exec(t);
+  const c = clauseOf(r);
+  return first ? `${stripDot(first[1])}${c ? ` (${c})` : ''}.` : (WHY[r.claim] || '');
+}
+const OCR_CAVEAT = 'Read from the pack image by OCR; it may contain errors.';
+const DESC_CAVEAT = 'This claim appears only in the description, which sometimes covers other variants.';
+function actionLine(r) {
+  const caveat = r.viaOcr || r.confidence === 'from-image' ? OCR_CAVEAT : r.confidence === 'stated-in-description' ? DESC_CAVEAT : '';
+  return caveat ? `${STRINGS.checkPhoto} ${caveat}` : STRINGS.checkPhoto;
+}
+/** "fat 30 g per 100 g (needs at most 3 g)" becomes "fat is 30 g per 100 g (needs at most 3 g)". */
+function valueClause(text) {
+  return text.replace(/^([a-z][a-z ()/-]*?) (?=\d)/i, (m, n) => (/\bgives\b/.test(n) ? m : `${n} is `));
+}
+function sweetenerName(t) {
+  const m = /^Contains (.+?) \(a sweetener/.exec(t.text);
+  return m ? m[1] : t.text;
+}
+const FAMILY_NOTE = {
+  advisory: (t) => { const m = /^Advisory "(.+?)":/.exec(t); return { y: [`ingredients carry the advisory "${m ? m[1] : t}"`], why: 'A cross-contact advisory is about unintended presence, which Reg 3(4) of the Vegan Foods Regulations treats separately; it may not make the food non-vegan.' }; },
+  ambiguous: (t) => { const m = /^(.+?) could be animal-derived/.exec(t); return { y: ['ingredients list ', { mark: m ? m[1] : t }, ' (could be animal-derived)'], why: 'Some additives and flavours come from plants or animals, and the page does not say which (Reg 2(1)(a)).' }; },
+  'plant-based': (t) => ({ y: [stripDot(t)], why: "The Vegan Foods Regulations define 'vegan', not 'plant-based', so this wording is not checked against them (Reg 2(1)(a))." }),
+  qualifier: (t) => { const m = /^"(.+?)" describes/.exec(t); return { y: [`'${m ? m[1] : t}' describes one ingredient of a composite food, not the whole food`], why: 'Calling one ingredient natural is allowed; the food itself is not called natural (Schedule V, item 1(c)).' }; },
+  'unknown-origin': (t) => { const m = /^(.+?): could not tell/.exec(t); return { y: ['ingredients list ', { mark: m ? m[1] : t }, ' (natural source unclear)'], why: "'Made from natural ingredients' needs every ingredient to come from a natural source (Schedule V, item 1(c))." }; },
+  brand: () => ({ y: ['the word may be part of a brand name'], why: 'Where a brand name is likely to mislead, a front-of-pack disclaimer is required (Reg 4(7)); the page text cannot show whether there is one.' }),
+  'pure-ingredient': (t) => { const m = /^"(.+?)" appears/.exec(t); return { y: [`'${m ? m[1] : t}' appears to describe one ingredient, not the whole food`], why: "'Pure' on a compound food is allowed only as 'made with pure ingredients' (Schedule V, item 3(b))." }; },
+  'pure-ingredients': () => ({ y: ['the page cannot show that every ingredient is a single pure food'], why: "'Made with pure ingredients' needs every ingredient to be pure (Schedule V, item 3(b))." }),
+  fresh: () => ({ y: ['the ingredient list suggests some processing'], why: WHY.fresh })
+};
+/**
+ * The message for one result, in three lines:
+ *   head: "Label says X (source) \u2014 but Y." (parts: strings and {mark} words)
+ *   why: the rule in plain words
+ *   action: what to do, with at most one caveat
+ * tag is the small tier label ("Apparent inconsistency", "Possible mismatch"), shown apart from the sentence.
+ */
+export function resultMessage(r) {
+  const apparent = r.wording === 'apparent';
+  const out = (head, why = '', action = '', tag = '') => ({ tag, head, why, action });
+  const mismatchTag = apparent ? 'Apparent inconsistency' : `Possible mismatch${r.viaOcr ? ' (from image)' : ''}`;
   if (r.tier === 'mismatch') {
-    if (r.terms.every((t) => t.kind === 'animal')) return [`Apparent inconsistency: ${q}, ingredients list `, ...termParts(r.terms, false), `. ${APPARENT_EXPLAIN} ${STRINGS.checkPhoto}`];
-    return [`Apparent inconsistency: ${q}; ${r.terms.map((t) => t.text).join('; ')}. ${APPARENT_EXPLAIN} ${STRINGS.checkPhoto}`];
+    if (r.detail) {
+      const t = r.fromPack ? `the pack image shows ${r.detail.text}` : valueClause(r.detail.text);
+      return out([`${LabelSays(r)} \u2014 but ${stripDot(t)}.`], ruleLine(r), actionLine(r), mismatchTag);
+    }
+    const found = r.terms.find((x) => x.kind === 'composite' || x.kind === 'compound');
+    if (found) {
+      const n = (/^(\d+) ingredients/.exec(found.text) || [])[1];
+      return out([`${LabelSays(r)} \u2014 but this is a ${found.kind} food${n ? ` with ${n} ingredients` : ''}.`], WHY[`${r.claim}:${found.kind === 'composite' ? 'composite' : 'compound'}`], actionLine(r), mismatchTag);
+    }
+    if (r.terms.some((x) => x.kind === 'barred')) return out([`${LabelSays(r)} \u2014 but the regulation bars this phrase.`], WHY['natural:barred'], actionLine(r), mismatchTag);
+    const why = r.claim === 'natural' ? WHY['natural:synthetic'] : WHY[r.claim] || ruleLine(r);
+    return out([`${LabelSays(r)} \u2014 but ingredients list `, ...termParts(r.terms, false), '.'], why, actionLine(r), mismatchTag);
   }
-  if (r.tier === 'none') return [`No conflict found: ${q}. ${APPARENT_NONE[r.claim] || 'Nothing in the page text conflicts with it.'} Text only; the pack photo is the reference.`];
-  return null;
-}
-export function resultSentence(r) {
-  const q = `label says '${r.claimPhrase}'`;
-  if (r.wording === 'apparent') { const s = apparentSentence(r, q); if (s) return s; }
-  const mm = r.viaOcr ? 'Possible mismatch (from image)' : 'Possible mismatch';
-  const kind = r.detail && r.detail.kind;
-  const disclaimer = DISCLAIMER_TEXT[kind] ? ' ' + DISCLAIMER_TEXT[kind] : '';
-  if (r.tier === 'mismatch' && r.detail) return [`${mm}: ${q}, ${r.fromPack ? 'pack image shows' : 'page shows'} ${r.detail.text}. ${STRINGS.checkPhoto}`];
-  if (r.tier === 'none' && r.fromPack) return [`${STRINGS.consistentPack}: ${q}; pack image shows ${r.detail ? r.detail.text : 'a value within the limit'}.`];
-  if (r.tier === 'mismatch') return [`${mm}: ${q}, ingredients list `, ...termParts(r.terms, false), `. ${STRINGS.checkPhoto}`];
-  if (r.tier === 'note' && r.terms.length) return [`Note: ${q}; ingredients also list `, ...termParts(r.terms, true), `.${disclaimer} ${STRINGS.checkPhoto}`];
-  if (r.tier === 'note') return [`Note: ${q}.${disclaimer || ' ' + r.detail.text + '.'} ${STRINGS.checkPhoto}`];
-  if (r.tier === 'info') return [`Info: ${q}. ${r.terms.map((t) => t.text).join('. ')}.`];
+  if (r.tier === 'note') {
+    const k = r.detail && r.detail.kind;
+    if (k === 'disclaimer' || k === 'disclaimer-pack' || k === 'disclaimer-none') {
+      const stmt = "'Contains naturally occurring sugars'";
+      const why = 'FSSAI asks for this statement when sugars are naturally present (Reg 6(1)(b)).';
+      const tail = k === 'disclaimer' ? ' It may be on the pack.' : k === 'disclaimer-none' ? ' OCR may miss small text.' : '';
+      if (r.terms.length) return out([`Note: ${labelSays(r)} \u2014 ingredients also list `, ...termParts(r.terms, true), '.'], `${NOTE_WHY[r.claim] || ''} ${why}${tail}`.trim(), actionLine(r));
+      const y = k === 'disclaimer-pack' ? `the pack image shows ${stmt} (read by OCR)`
+        : k === 'disclaimer-none' ? `${stmt} was not found on the page or the pack images read`
+          : `the page text doesn't show ${stmt}`;
+      return out([`Note: ${labelSays(r)} \u2014 ${y}.`], why + tail, k === 'disclaimer-pack' ? '' : actionLine(r));
+    }
+    if (r.terms.length) return out([`Note: ${labelSays(r)} \u2014 ingredients also list `, ...termParts(r.terms, true), '.'], NOTE_WHY[r.claim] || ruleLine(r), actionLine(r));
+    const items = (r.detail && r.detail.items) || [];
+    if (apparent && items.length) {
+      const fm = items.map((i) => (FAMILY_NOTE[i.kind] ? FAMILY_NOTE[i.kind](i.text) : null));
+      if (fm.every(Boolean)) {
+        const y = [];
+        fm.forEach((f, i) => { if (i) y.push('; '); y.push(...f.y); });
+        return out([`Note: ${labelSays(r)} \u2014 `, ...y, '.'], fm[0].why, actionLine(r));
+      }
+    }
+    const text = stripDot(r.detail.text).replace(/^Borderline: /, 'borderline: ');
+    return out([`Note: ${labelSays(r)} \u2014 ${text}.`], r.check === 'nutrition' ? ruleLine(r) : '', actionLine(r));
+  }
+  if (r.tier === 'info') {
+    return out([`Info: ${labelSays(r)} \u2014 ingredients contain `, ...r.terms.flatMap((t, i) => [...(i ? [', '] : []), "'", { mark: sweetenerName(t) }, "'"]), ' (a sweetener, not a sugar).'],
+      'Sweeteners and polyols are not sugars (Reg 2(1)(o)), so they do not conflict with the claim.');
+  }
   if (r.tier === 'cannot-check') {
-    if (r.reason === 'rule-note' || r.reason === 'needs-lab') return [r.detail.text + '.'];
-    return [REASON_TEXT[r.reason] || REASON_TEXT['read-error']];
+    if (r.reason === 'rule-note' || r.reason === 'needs-lab') {
+      const y = stripDot(r.detail.text).replace(/^Cannot check( from (?:label|page) text)?:\s*/i, '');
+      return out([`Can't check '${r.claimPhrase}' from page text \u2014 ${y}.`]);
+    }
+    const Y = {
+      'no-ingredients': 'no ingredients text on this page (the label may be in images)',
+      'no-nutrition': 'no nutrition values on this page',
+      'nutrition-basis-unclear': 'the value is on the page but not stated per 100 g or per 100 ml',
+      'needs-declared-value': 'no declared cholesterol value on this page (needs at most 5 mg per 100 g for "free", 20 mg for "low")',
+      'read-error': 'ClaimCheck could not read this page'
+    };
+    if (r.reason === 'ocr-low-confidence') return out([`Can't verify '${r.claimPhrase}' \u2014 the pack image text was read with low confidence.`], '', STRINGS.checkPhoto);
+    return out([`Can't check '${r.claimPhrase}' from page text \u2014 ${Y[r.reason] || Y['read-error']}.`], '', r.reason === 'no-ingredients' ? STRINGS.checkPhoto : '');
   }
-  if (r.check === 'nutrition') return [`No conflict found: ${q}. The nutrition values on the page meet the limit. Text only; the pack photo is the reference.`];
-  return [`No conflict found: ${q}. No matching ingredient in the page text. Text only; the pack photo is the reference.`];
+  if (r.fromPack) return out([`\u2713 ${LabelSays(r)} \u2014 pack image shows ${r.detail ? r.detail.text : 'a value within the limit'}, which meets the limit.`], '', `${OCR_CAVEAT} ${STRINGS.checkPhoto}`);
+  return out([`\u2713 ${LabelSays(r)} \u2014 no conflict found in the ${r.check === 'nutrition' ? 'nutrition' : 'ingredients'} on this page.`]);
 }
+export const resultSentence = (r) => resultMessage(r).head;
 const HEAD_RANK = { mismatch: 0, note: 1, none: 2, info: 3, 'cannot-check': 4 };
 const BUCKET_ORDER = ['mismatch', 'note', 'pass', 'pending', 'minor', 'nothing'];
 const PENDING_REASONS = new Set(['no-nutrition', 'nutrition-basis-unclear', 'needs-declared-value']);
@@ -296,7 +397,7 @@ function ruleDetails(doc, rule, unverified = []) {
   d.appendChild(el(doc, 'p', { text: rule.text }));
   d.appendChild(el(doc, 'p', { text: rule.citation }));
   if (rule.id === 'R-PROTEIN' || rule.id === 'R-PROTEIN-SOURCE') d.appendChild(el(doc, 'p', { text: STRINGS.rdaNote }));
-  for (const r of unverified) d.appendChild(el(doc, 'p', { text: resultSentence(r).join('') }));
+  for (const r of unverified) d.appendChild(el(doc, 'p', { text: flat(resultSentence(r)) }));
   return d;
 }
 const titleMentionText = (v) => `Title mentions "${v}"; basis not stated`;
@@ -312,7 +413,11 @@ function buildBlock(doc, r, ctx, facts, uid) {
   const row = el(doc, 'div', { cls: 'row' });
   row.appendChild(el(doc, 'span', { cls: 'sym', text: SYMBOL[r.tier], attrs: { 'aria-hidden': 'true' } }));
   const body = el(doc, 'div');
-  body.appendChild(sentence(doc, resultSentence(r)));
+  const msg = resultMessage(r);
+  if (msg.tag) body.appendChild(el(doc, 'p', { cls: 'tag', text: msg.tag }));
+  body.appendChild(sentence(doc, msg.head));
+  if (msg.why) body.appendChild(el(doc, 'p', { cls: 'small why', text: msg.why }));
+  if (msg.action) body.appendChild(el(doc, 'p', { cls: 'small act', text: msg.action }));
   if (r.tier === 'cannot-check') body.appendChild(el(doc, 'p', { cls: 'small', text: `Claim: '${r.claimPhrase}'` }));
   const act = ctx.actions || {};
   if (r.fromPack) {
@@ -497,8 +602,9 @@ function buildCard(doc, card, ctx, facts, uidBase) {
     chips.appendChild(el(doc, 'span', { cls: 'chip', text: label }));
   });
   g.appendChild(chips);
-  if (first.confidence === 'stated-in-description') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.descriptionCaution }));
-  if (first.confidence === 'from-image') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.imageCaution }));
+  const flagged = card.blocks.some((b) => b.tier === 'mismatch' || b.tier === 'note');
+  if (!flagged && first.confidence === 'stated-in-description') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.descriptionCaution }));
+  if (!flagged && first.confidence === 'from-image') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.imageCaution }));
   if (card.bucket === 'pending') {
     g.appendChild(el(doc, 'p', { cls: 'msg', text: STRINGS.checkingPack, attrs: { role: 'status' } }));
     if (first.titleMention) g.appendChild(el(doc, 'p', { cls: 'small', text: titleMentionText(first.titleMention) }));
@@ -581,6 +687,7 @@ function buildWrap(doc, results, facts, ctx, host, shadow, open) {
     const diff = ctx.compare.diff;
     const alert = el(doc, 'div', { cls: 'alert', attrs: { role: 'status' } });
     alert.appendChild(el(doc, 'p', { cls: 'msg', text: STRINGS.packDiffer }));
+    alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.packDifferWhy }));
     if (diff.onlyOnPack.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
     if (diff.onlyOnPage.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
     if (ctx.compare.imageIndex) {

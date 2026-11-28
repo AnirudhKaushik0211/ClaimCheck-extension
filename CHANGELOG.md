@@ -1,4 +1,12 @@
 # Changelog
+## 0.3.3
+Clearer finding messages: label says X vs page shows Y, with the rule in one line. Copy and panel text only; the shared rules (src/vendor/rules.mjs) are unchanged.
+### Changed
+- **Every finding is now three short lines.** Line 1: "Label says 'Natural' (Title) — but this is a composite food with 25 ingredients." Line 2: the rule in plain words with its clause. Line 3: "Check the pack photo.", plus one caveat only when it applies ("This claim appears only in the description, which sometimes covers other variants." or "Read from the pack image by OCR; it may contain errors."). The tier ("Apparent inconsistency", "Possible mismatch") is a small tag above the sentence.
+- Consistent results read "✓ Label says 'X' — no conflict found in the ingredients on this page."; notes read "Note: label says 'X' — ..."; cannot-check results read "Can't check 'X' from page text — ...".
+- The generic sentence "This may have an explanation, such as a different variant or a vegan or natural version of the product" is removed everywhere.
+- The page-vs-pack alert reads "Page ingredients vs pack image: they differ (read by OCR; check the photo)." with one line on why it matters.
+
 
 ## 0.3.2
 Fixes found on a live muesli page: a false "Page and pack ingredients differ" alert, a nutrition claim stuck on "Reading pack images", and a title number read as nutrition. The shared rules (src/vendor/rules.mjs) are unchanged.

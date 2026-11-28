@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { detectPageClaims, detectClaimsFromSources } from '../src/claims.mjs';
 import { evaluate } from '../src/evaluate.mjs';
 import { readPage, readBrand } from '../src/parser.mjs';
-import { resultSentence } from '../src/ui.mjs';
+import { resultSentence, resultMessage } from '../src/ui.mjs';
 import { isFlag } from '../src/vendor/rules.mjs';
 import { dom } from './helpers.mjs';
 
@@ -49,8 +49,10 @@ test('vegan with whey: apparent inconsistency listing whey', () => {
   const [r] = by(ev('Vegan protein bar', 'Oats, whey protein, sugar'), 'vegan').filter((x) => x.tier === 'mismatch');
   assert.equal(r.wording, 'apparent');
   assert.deepEqual(r.terms.map((t) => t.text), ['whey']);
-  assert.match(flat(resultSentence(r)), /^Apparent inconsistency: label says 'Vegan', ingredients list 'whey'\./);
-  assert.match(flat(resultSentence(r)), /may have an explanation/);
+  assert.match(flat(resultSentence(r)), /^Label says 'Vegan'.* \u2014 but ingredients list 'whey'\./);
+  assert.equal(resultMessage(r).tag, 'Apparent inconsistency');
+  assert.match(resultMessage(r).why, /nothing of animal origin/);
+  assert.doesNotMatch(JSON.stringify(resultMessage(r)), /may have an explanation|vegan or natural version/);
 });
 test('vegan with INS 471 is a note; with "may contain milk" is a note; both keep the logo line', () => {
   const a = by(ev('Vegan biscuit', 'Wheat flour, emulsifier (INS 471), salt'), 'vegan');
@@ -69,7 +71,7 @@ test('vegan, plant-based phrase: never more than a note', () => {
 test('vegan single plant ingredient: no conflict plus the logo line', () => {
   const rs = by(ev('Palm Sugar Vegan', 'Palm Sugar'), 'vegan');
   assert.deepEqual(rs.map((r) => r.tier).sort(), ['cannot-check', 'none']);
-  assert.match(flat(resultSentence(rs.find((r) => r.tier === 'none'))), /^No conflict found: label says 'Vegan'\. No animal-derived ingredient found/);
+  assert.match(flat(resultSentence(rs.find((r) => r.tier === 'none'))), /^\u2713 Label says 'Vegan'.* \u2014 no conflict found in the ingredients on this page\.$/);
 });
 test('vegan with no ingredients text: cannot check, plus the logo line', () => {
   const rs = by(ev('Vegan snack', ''), 'vegan');
@@ -79,7 +81,8 @@ test('vegan with no ingredients text: cannot check, plus the logo line', () => {
 test('natural muesli (composite) is an apparent inconsistency; palm sugar called natural sweetener is not', () => {
   const m = by(ev('Natural muesli', 'Oats, raisins, almonds, honey'), 'natural');
   assert.deepEqual(m.map((r) => r.tier), ['mismatch']);
-  assert.match(flat(resultSentence(m[0])), /^Apparent inconsistency: label says 'Natural muesli'; 4 ingredients listed/);
+  assert.match(flat(resultSentence(m[0])), /^Label says 'Natural muesli'.* \u2014 but this is a composite food with 4 ingredients\.$/);
+  assert.match(resultMessage(m[0]).why, /single food with nothing added.*Schedule V, item 1/);
   const s = by(ev('Palm Sugar Natural Sweetener', 'Palm Sugar'), 'natural');
   assert.deepEqual(s.map((r) => r.tier), ['none']);
 });
@@ -139,7 +142,7 @@ test('every family flag tier maps to mismatch, never note (pin)', () => {
 test('panel sentences for the families never accuse', () => {
   const rs = [...ev('Vegan Natural Pure bar', 'Whey, honey, oats'), ...ev('Original Organic', 'Oats')];
   for (const r of rs) {
-    const s = (r.tier === 'cannot-check' || r.tier === 'note') && r.detail ? r.detail.text : flat(resultSentence(r));
+    const s = (r.tier === 'cannot-check' || r.tier === 'note') && r.detail ? r.detail.text : flat(resultSentence(r)) + JSON.stringify(resultMessage(r));
     assert.doesNotMatch(s, /\b(?:false|lying|lie|fraud|misleading|deceptive|illegal)\b/i, s);
   }
 });

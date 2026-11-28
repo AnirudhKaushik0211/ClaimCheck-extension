@@ -10,7 +10,7 @@
 
 **[Install](#install)** · **[See audit results](https://anirudhkaushik0211.github.io/ClaimCheck-audit/)** · [Rules](https://github.com/AnirudhKaushik0211/ClaimCheck-audit/blob/main/docs/RULES.md) · [Changelog](CHANGELOG.md)
 
-Chrome and Edge · Latest: 0.3.2 · Screenshots use invented products.
+Chrome and Edge · Latest: 0.3.3 · Screenshots use invented products.
 
 </div>
 
@@ -168,7 +168,11 @@ Test pages in `tests/fixtures/` are **synthetic**: invented products, brands and
 MIT for ClaimCheck. See `LICENSE`. Bundled third-party files keep their own licences.
 
 ## Version history
-Latest: 0.3.2. The full list is in [CHANGELOG.md](CHANGELOG.md).
+Latest: 0.3.3. The full list is in [CHANGELOG.md](CHANGELOG.md).
+
+###  0.3.3
+
+- **Clearer finding messages: label says X vs page shows Y, with the rule in one line.** Each finding now reads "Label says 'Natural' (Title) — but this is a composite food with 25 ingredients.", then the rule in plain words, then "Check the pack photo." with one caveat when it applies (description-only or OCR). The generic "may have an explanation" sentence is gone. Rules are unchanged.
 
 ###  0.3.2
 - **No false "differ" alert from a partly read pack list.** Ingredient lists with nested brackets (`( )`, `[ ]`, `{ }`) and percentages are compared ingredient by ingredient. The alert needs a pack read that reached the end of the list and covers about 60% of the page list, or an ingredient on the pack that the page lacks. A partly read list shows "Pack ingredients read only in part; not compared".
@@ -177,7 +181,7 @@ Latest: 0.3.2. The full list is in [CHANGELOG.md](CHANGELOG.md).
 ###  0.3.1
 - **Clearer panel: verdict first, unverifiable items grouped.** Each claim shows one headline (the strongest real result). Claims that can only be "Cannot check" (organic, traditional, lab-only claims, nutrient claims with no value) sit in a collapsed "Not checkable from page text" group that remembers its state. Rule text and citation are under "Why / rule used". The badge now reads, for example, "1 possible mismatch", "2 notes", "✓ 3 checks passed" or "Nothing checkable".
 ###  0.3.0
-- **Vegan, natural / pure / fresh and organic claims** are now checked. A vegan claim next to an animal-derived ingredient, a composite food called "natural" and a compound food called "pure" are shown as an "Apparent inconsistency", with a reminder that the pack may explain it. Organic claims always show "Cannot check" (certification is not visible in page text). See "Rules in detail" and "Limits in detail".
+- **Vegan, natural / pure / fresh and organic claims** are now checked. A vegan claim next to an animal-derived ingredient, a composite food called "natural" and a compound food called "pure" are shown as an "Apparent inconsistency", each with the rule in one line. Organic claims always show "Cannot check" (certification is not visible in page text). See "Rules in detail" and "Limits in detail".
 ###  0.2.1
 - **Nutrition from pack images.** When a nutrient claim (trans fat, cholesterol, fat, saturated fat, sugars, sodium, energy, protein, fibre) cannot be checked from the page, the extension looks for a "Nutrition(al) Information" table in the pack images and uses the per 100 g (or per 100 ml) rows it reads clearly. A passing value shows "Consistent with claim (read from pack - check the photo)" with the text it read and a link to the image.
 - **Cholesterol claims are checked** when a cholesterol value is declared on the page or read from the pack.

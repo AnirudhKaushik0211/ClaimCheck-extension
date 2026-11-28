@@ -54,7 +54,7 @@ test('vegan pass page: Consistent headline first, secondary line, logo text only
   const r = runContent(syntheticHtml('vegan-pass'), pageUrl('B0SYNTH053'));
   assert.equal(pill(r.shadow).textContent, 'ClaimCheck: \u2713 1 check passed');
   assert.equal(pill(r.shadow).getAttribute('data-cc-top'), 'pass');
-  assert.match(r.shadow.querySelector('p.msg').textContent, /^No conflict found: label says '100% Vegan'/);
+  assert.match(r.shadow.querySelector('p.msg').textContent, /^\u2713 Label says '100% Vegan'/);
   assert.equal(r.shadow.querySelector('p.unverified').textContent, 'Not checkable from text: vegan logo, animal testing');
   const disclosure = r.shadow.querySelector('details.rule');
   assert.equal(disclosure.querySelector('summary').textContent, 'Why / rule used');
@@ -86,7 +86,7 @@ test('an organic-only page says Nothing checkable and keeps the claim in the exp
   assert.equal(pill(r.shadow).getAttribute('data-cc-top'), 'nothing');
   const section = r.shadow.querySelector('details.notcheck');
   assert.match(section.querySelector('summary').textContent, /\(1\)$/);
-  assert.match(section.querySelector('p.msg').textContent, /^Cannot check from page text: organic status rests on certification/);
+  assert.match(section.querySelector('p.msg').textContent, /^Can't check 'Certified Organic' from page text \u2014 organic status rests on certification/);
 });
 test('minor notes are grouped and collapsed, and do not count as notes in the badge', () => {
   const r = runContent(syntheticHtml('natural-antioxidants'), pageUrl('B0SYNTH054'));

@@ -20,7 +20,7 @@ test('B0SYNTH001 (claim injected): possible mismatch sentence with highlighted w
   assert.ok(r.host, 'host exists');
   assert.equal(pill(r.shadow).textContent, 'ClaimCheck: 1 possible mismatch');
   const first = r.shadow.querySelector('p.msg');
-  assert.match(first.textContent, /^Possible mismatch: label says 'No Added Sugar', ingredients list '.*Date Syrup.*', '.*Jaggery.*'.* Check the pack photo\.$/);
+  assert.match(first.textContent, /^Label says 'No Added Sugar' \(.+\) \u2014 but ingredients list '.*Date Syrup.*', '.*Jaggery.*'.*\.$/);
   assert.ok(marks(first).includes('Date Syrup') && marks(first).includes('Jaggery'));
   assert.ok(!msgs(r.shadow).some((m) => /Raisins|Cranberries/i.test(m)), 'whole dried fruit is not flagged or listed');
 });
@@ -44,15 +44,15 @@ test('protein rule shows the Schedule I citation, the RDA assumption and why 46 
   assert.match(protein, /the regulation names no reference person/);
   assert.match(protein, /about 46 g for an adult woman and about 54 g for an adult man/);
   assert.match(protein, /benefit of the doubt/);
-  assert.ok(msgs(r.shadow).some((m) => /^Note: label says 'High Protein'\. Borderline: protein 10 g per 100 g passes at RDA 46 g \(adult woman\) but would fail at 54 g \(adult man, needs 10\.8 g\)\. Check the pack photo\.$/.test(m)));
+  assert.ok(msgs(r.shadow).some((m) => /^Note: label says 'High Protein'.* \u2014 borderline: protein 10 g per 100 g passes at RDA 46 g \(adult woman\) but would fail at 54 g \(adult man, needs 10\.8 g\)\.$/.test(m)));
 });
 test('sweetener Info note is rendered, names the sweetener, is not a mismatch and has no Wrong flag? button', () => {
   const r = runContent(syntheticHtml('sweetener'), pageUrl());
   assert.equal(pill(r.shadow).textContent, 'ClaimCheck: ✓ 1 check passed');
   assert.notEqual(pill(r.shadow).getAttribute('data-cc-top'), 'mismatch');
   const m = msgs(r.shadow);
-  assert.ok(m.includes("Info: label says 'Zero Sugar'. Contains sucralose (a sweetener, not a sugar; compliant). Contains maltitol (a sweetener, not a sugar; compliant)."), m.join(' | '));
-  assert.ok(m.includes("No conflict found: label says 'Zero Sugar'. The nutrition values on the page meet the limit. Text only; the pack photo is the reference."));
+  assert.ok(m.some((x) => /^Info: label says 'Zero Sugar'.* \u2014 ingredients contain 'sucralose', 'maltitol' \(a sweetener, not a sugar\)\.$/.test(x)), m.join(' | '));
+  assert.ok(m.some((x) => /^\u2713 Label says 'Zero Sugar'.* \u2014 no conflict found in the nutrition on this page\.$/.test(x)));
   assert.equal(r.shadow.querySelector('.block.info button.btn'), null);
   const det = [...r.shadow.querySelectorAll('details')].find((d) => /Ingredients text read from this page/.test(d.textContent));
   assert.ok(marks(det).includes('Sucralose') && marks(det).includes('maltitol'));
@@ -62,8 +62,8 @@ test('nutrient claim mismatch and Cannot check render with the values or reason'
   d.window.document.querySelector('#productTitle').textContent = 'Low Fat Cocoa Bites with Probiotics';
   const r = runContent(d.window.document.documentElement.outerHTML, pageUrl());
   const m = msgs(r.shadow);
-  assert.ok(m.includes("Possible mismatch: label says 'Low Fat', page shows fat 30 g per 100 g (needs at most 3 g). Check the pack photo."), m.join(' | '));
-  assert.ok(m.includes('Cannot check from label text: needs a count of colony forming units (CFU) per recommended daily serving, a lab test.'));
+  assert.ok(m.some((x) => /^Label says 'Low Fat'.* \u2014 but fat is 30 g per 100 g \(needs at most 3 g\)\.$/.test(x)), m.join(' | '));
+  assert.ok(m.some((x) => /^Can't check '.*' from page text \u2014 needs a count of colony forming units \(CFU\) per recommended daily serving, a lab test\.$/.test(x)));
   assert.equal(pill(r.shadow).textContent, 'ClaimCheck: 1 possible mismatch');
 });test('ingredients footer shows source and highlights matched words; footer names rules commit', () => {
   const r = runContent(withClaim('B0SYNTH001', 'No Added Sugar'), pageUrl('B0SYNTH001'));
@@ -78,7 +78,10 @@ test('B0SYNTH002 synthetic page ("No Refined Sugar" and "Lactose Free" in the ti
   const r = runContent(amazonHtml('B0SYNTH002'), pageUrl('B0SYNTH002'));
   assert.equal(pill(r.shadow).textContent, 'ClaimCheck: Nothing checkable');
   assert.equal(r.shadow.querySelectorAll('.block.mismatch').length, 0);
-  assert.deepEqual(msgs(r.shadow), ['Cannot check: nutrition not on page', 'Cannot check from label text: lactose must not exceed 0.1 per cent., a lab test.']);
+  const m2 = msgs(r.shadow);
+  assert.equal(m2.length, 2);
+  assert.match(m2[0], /^Can't check '.*' from page text \u2014 no nutrition values on this page\.$/);
+  assert.match(m2[1], /^Can't check 'Lactose Free' from page text \u2014 lactose must not exceed 0\.1 per cent\., a lab test\.$/);
   assert.ok(!/refined/i.test(msgs(r.shadow).join(' ')));
 });
 test('B0SYNTH002 with "No Added Sugar" injected: mismatch on date paste', () => {
@@ -87,31 +90,31 @@ test('B0SYNTH002 with "No Added Sugar" injected: mismatch on date paste', () => 
 });
 test('B0SYNTH003 title claim: mismatch on honey', () => {
   const r = runContent(amazonHtml('B0SYNTH003'), pageUrl('B0SYNTH003'));
-  assert.match(r.shadow.querySelector('p.msg').textContent, /label says 'No Added Sugar', ingredients list 'Honey'/);
+  assert.match(r.shadow.querySelector('p.msg').textContent, /^Label says 'No Added Sugar'.* \u2014 but ingredients list 'Honey'/);
 });
 test('B0SYNTH003 high protein cases', () => {
   let html = withClaim('B0SYNTH003', 'High Protein');
-  assert.ok(msgs(runContent(html, pageUrl('B0SYNTH003')).shadow).includes('Cannot check: nutrition not on page'));
+  assert.ok(msgs(runContent(html, pageUrl('B0SYNTH003')).shadow).some((x) => /no nutrition values on this page/.test(x)));
   const d = dom(amazonHtml('B0SYNTH003'), pageUrl('B0SYNTH003'));
   injectClaim(d.window.document, 'High Protein');
   const p = d.window.document.createElement('p'); p.textContent = 'Protein 8.9 G per 100 g';
   d.window.document.querySelector('#productDescription').appendChild(p);
   const r = runContent(d.window.document.documentElement.outerHTML, pageUrl('B0SYNTH003'));
-  assert.ok(msgs(r.shadow).includes("Possible mismatch: label says 'High Protein', page shows protein 8.9 g per 100 g (needs 9.2 g), RDA 46 g. Check the pack photo."));
+  assert.ok(msgs(r.shadow).some((x) => /^Label says 'High Protein'.* \u2014 but protein is 8\.9 g per 100 g \(needs 9\.2 g\), RDA 46 g\.$/.test(x)));
 });
 test('B0SYNTH004 and B0SYNTH005: claim detected from the title', () => {
   const k = runContent(amazonHtml('B0SYNTH004'), pageUrl('B0SYNTH004'));
   assert.equal(pill(k.shadow).textContent, 'ClaimCheck: 1 note');
-  assert.match(k.shadow.querySelector('p.msg').textContent, /^Note: label says '0% Added Sugar'\. The page text does not show the statement "CONTAINS NATURALLY OCCURRING SUGARS"/);
+  assert.match(k.shadow.querySelector('p.msg').textContent, /^Note: label says '0% Added Sugar'.* \u2014 the page text doesn't show 'Contains naturally occurring sugars'\.$/);
   assert.ok(!/RAISINS/.test(k.shadow.textContent.split('Rule used')[0]), 'whole dried fruit is not listed as a concern');
   const b = runContent(amazonHtml('B0SYNTH005'), pageUrl('B0SYNTH005'));
   assert.equal(pill(b.shadow).textContent, 'ClaimCheck: 1 note');
-  assert.ok(msgs(b.shadow).some((m) => /^No conflict found: label says 'no artificial preservatives'/.test(m)));
+  assert.ok(msgs(b.shadow).some((m) => /^\u2713 Label says 'no artificial preservatives'/.test(m)));
 });
 test('no ingredients: "No ingredients text on this page" state', () => {
   const r = runContent(syntheticHtml('no-ingredients'), pageUrl());
   assert.equal(pill(r.shadow).textContent, 'ClaimCheck: Nothing checkable');
-  assert.match(r.shadow.querySelector('p.msg').textContent, /^Cannot check: no ingredients text on this page/);
+  assert.match(r.shadow.querySelector('p.msg').textContent, /^Can't check '.*' from page text \u2014 no ingredients text on this page/);
   assert.ok(r.shadow.textContent.includes('No ingredients text on this page'));
 });
 test('no claim on a /dp/ page: no badge', () => {

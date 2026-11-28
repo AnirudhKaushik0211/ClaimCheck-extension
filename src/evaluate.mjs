@@ -200,7 +200,7 @@ function evaluateFamily(c, facts, base) {
   }
   const missing = cannot.find((f) => f.kind === 'no-ingredients');
   if (groups.mismatch.length) out.push({ ...wb, tier: 'mismatch', terms: groups.mismatch });
-  if (groups.note.length) out.push({ ...wb, tier: 'note', terms: [], detail: { text: groups.note.map((t) => t.text).join('; ') } });
+  if (groups.note.length) out.push({ ...wb, tier: 'note', terms: [], detail: { text: groups.note.map((t) => t.text).join('; '), items: groups.note } });
   if (missing && !groups.mismatch.length && !groups.note.length) out.push(cannotCheck(wb, 'no-ingredients'));
   else if (!missing && !groups.mismatch.length && !groups.note.length && !cannot.some((f) => f.kind === 'provenance')) out.push({ ...wb, tier: 'none', terms: [] });
   for (const f of cannot) if (f.kind !== 'no-ingredients') out.push(cannotCheck(wb, 'rule-note', { text: f.term }));
