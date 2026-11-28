@@ -1,28 +1,60 @@
-# ClaimCheck for Amazon.in
-A browser extension for Chrome and Edge. On an Amazon.in product page it reads the product text already on the page: the title, the feature bullets, the product-details rows, the description, the A+ text and the important-information section. If the page makes a food claim ("No Added Sugar", "No Preservatives", "High Protein", "Low Fat", "Cholesterol Free", "Source of Fibre" and others), it compares the claim with the ingredients and shows a small badge in the bottom-right corner. Click the badge to see what it found.
-Example: `Possible mismatch: label says 'No Added Sugar', ingredients list 'jaggery'. Check the pack photo.`
-**Nothing is sent anywhere.** No account, no server, no telemetry. The only network requests the extension makes are downloads of the product's own pack images from Amazon's image server, to read them on your computer (see Privacy).
-Results of running the same rules over Indian products in Open Food Facts: <https://anirudhkaushik0211.github.io/ClaimCheck-audit/>
-## What's new in 0.3.2
-- **No false "differ" alert from a partly read pack list.** Ingredient lists with nested brackets (`( )`, `[ ]`, `{ }`) and percentages are compared ingredient by ingredient. The alert needs a pack read that reached the end of the list and covers about 60% of the page list, or an ingredient on the pack that the page lacks. A partly read list shows "Pack ingredients read only in part; not compared".
-- **Claims no longer stick on "Reading pack images".** A pending claim shows "Checking pack images..." under its own headline, then its final state.
-- **A title number such as "25g High Protein" is not used as nutrition.** It is shown as context. Nutrition tables and "Protein 25 g per 100 g" lines in A+ content and the description are read.
-## What's new in 0.3.1
-- **Clearer panel: verdict first, unverifiable items grouped.** Each claim shows one headline (the strongest real result). Claims that can only be "Cannot check" (organic, traditional, lab-only claims, nutrient claims with no value) sit in a collapsed "Not checkable from page text" group that remembers its state. Rule text and citation are under "Why / rule used". The badge now reads, for example, "1 possible mismatch", "2 notes", "✓ 3 checks passed" or "Nothing checkable".
-## What's new in 0.3.0
-- **Vegan, natural / pure / fresh and organic claims** are now checked. A vegan claim next to an animal-derived ingredient, a composite food called "natural" and a compound food called "pure" are shown as an "Apparent inconsistency", with a reminder that the pack may explain it. Organic claims always show "Cannot check" (certification is not visible in page text). See "What it checks" and "Limits".
-## What's new in 0.2.1
-- **Nutrition from pack images.** When a nutrient claim (trans fat, cholesterol, fat, saturated fat, sugars, sodium, energy, protein, fibre) cannot be checked from the page, the extension looks for a "Nutrition(al) Information" table in the pack images and uses the per 100 g (or per 100 ml) rows it reads clearly. A passing value shows "Consistent with claim (read from pack - check the photo)" with the text it read and a link to the image.
-- **Cholesterol claims are checked** when a cholesterol value is declared on the page or read from the pack.
-- **Single-ingredient packs** ("Ingredients: Cold Pressed Sunflower Oil") are now found in pack images.
-- **Page and pack ingredients are compared automatically** whenever the pack is read, and **Auto-compare with pack** is now on by default. The panel shows "Ingredients match pack" or "Page and pack ingredients differ".
-- **"Contains naturally occurring sugars"**: for a "no added sugar" claim, the pack images are searched for this statement.
-- Clearer panel wording: sources are separated with " · ", and the footer names the rules as "ClaimCheck rules" plus a short hash.
-## What's new in 0.2.0
-- **Claims from the whole product page**, with the source of each claim shown in the panel.
-- **Any product URL with an ASIN**, on www.amazon.in, amazon.in and m.amazon.in, and re-checks when the page switches product without a reload.
-- **Reads pack images (OCR)** when a claim is found but the page has no ingredients text, and compares the pack with the page text. This runs on your computer with a bundled engine. It can be turned off in the options page.
-See `CHANGELOG.md` for the full list.
+<div align="center">
+
+# ClaimCheck
+
+**Checks food-label claims on Amazon.in against India's FSSAI rules, on the product page.**
+
+<img src="docs/screenshots/mismatch-no-added-sugar.png" alt="ClaimCheck panel on a synthetic product page: possible mismatch, the label says No Added Sugar and the ingredients list jaggery" width="560">
+
+`FSSAI rules, clause-cited` · `Reads pack photos on-device` · `Nothing leaves your browser`
+
+**[Install](#install)** · **[See audit results](https://anirudhkaushik0211.github.io/ClaimCheck-audit/)** · [Rules](https://github.com/AnirudhKaushik0211/ClaimCheck-audit/blob/main/docs/RULES.md) · [Changelog](CHANGELOG.md)
+
+Chrome and Edge · Latest: 0.3.2 · Screenshots use invented products.
+
+</div>
+
+## Who it helps
+- **Shoppers watching sugar:** is "no added sugar" true, or is jaggery on the list?
+- **Vegans:** spot whey, ghee, honey or gelatin behind a "vegan" claim.
+- **Parents:** check "no preservatives" against the ingredients.
+- **Fitness buyers:** test "high protein" against the 20%-of-RDA rule.
+- **Catalogue, compliance and research teams:** audit listings against the pack.
+
+## What it checks
+| Claim family | Rule | Example finding |
+|---|---|---|
+| Nutrient claims (high protein, low fat, sugar free, source of fibre, trans fat free, low sodium) | FSSAI Schedule I | Protein is under 20% of RDA per 100 g |
+| No added sugar, salt or preservatives | Reg 6 | Jaggery listed under "No Added Sugar" |
+| Vegan | Vegan Foods Regulations 2022 | Whey listed under "100% Vegan" |
+| Natural, pure, fresh | Schedule V | "Pure" on a compound food |
+| Organic | Organic Foods Regulations 2017 | Always "cannot check from text" |
+
+Every finding cites the clause.
+
+## How it works
+1. **Reads the page.** Title, bullets, product-details rows, description and A+ text.
+2. **Checks the rules.** If the page lacks ingredients or nutrition, it reads the pack photos on your computer.
+3. **Shows a verdict with the clause.** Possible mismatch, note, ✓ no conflict, or cannot check.
+
+<p>
+<img src="docs/screenshots/vegan-inconsistency.png" alt="ClaimCheck panel on a synthetic page: apparent inconsistency, the label says vegan and the ingredients list whey" width="270">
+<img src="docs/screenshots/checks-passed.png" alt="ClaimCheck panel on a synthetic page: checks passed" width="270">
+<img src="docs/screenshots/nutrition-from-pack.png" alt="ClaimCheck panel on a synthetic page: nutrition table read from the pack photo" width="270">
+</p>
+
+## Privacy
+No account, no server, no telemetry. The only request is a download of the product's own images from Amazon's image server, read on your computer.
+
+## Limits
+- Text and OCR only. OCR misses tiny print: about 27% of nutrition labels in a 40-product check were too small to read.
+- Seller data may be wrong. Findings are "apparent inconsistencies", not legal advice.
+- No accuracy rate is published. The held-out pilot (34 AI-assisted labels) is too small for one.
+- Details are under "Limits in detail" below.
+
+## Built by
+Anirudh Kaushik, who specified the product, rules and evaluation; implemented with AI coding agents.
+
 ## Install
 The extension is not on any store. You load it from a folder, in two minutes.
 1. On this GitHub page click **Code**, then **Download ZIP**. Unzip it somewhere you will keep it (the browser reads the folder each time it starts, so do not delete it).
@@ -66,7 +98,7 @@ The extension reads the product's gallery images only on product pages where it 
 - Turn it off with **Auto-read pack images** and **Auto-compare with pack** in the options page (toolbar icon, then **Open feedback and export**). With both off, nothing is downloaded until you click **Read pack images** or **Compare with pack**.
 - **Cost:** on a page with a claim, expect a few image downloads (about 100 to 200 KB each, at most 6) and up to about 20 seconds of computer time in the background, once per product.
 OCR limits: English only; A+ images are read only if they are also in the gallery; small, curved or low-contrast print gives errors ("Matodextrin") or is not read at all. A back label that fills only a narrow strip of a 1000 px bottle photo is often too small to read, even enlarged: the panel then keeps "Cannot check" and says no table was read. Two-column labels can mix columns; rows are kept only when the label and number sit together on one clear line.
-## What it checks
+## Rules in detail
 The rules follow the Food Safety and Standards (Advertising and Claims) Regulations, 2018, FSSAI compendium Version IV (14.12.2022). The panel shows the exact citation next to each rule.
 | Claim | Rule used |
 |---|---|
@@ -87,7 +119,7 @@ Also covered:
 - **Cross-contact:** "may contain" is a note for vegan claims.
 ### Panel groups
 Possible mismatches and apparent inconsistencies first, then notes, then consistent claims, then claims still being checked ("Checking pack images..."). Two collapsed groups follow: **Minor notes** and **Not checkable from page text**. Each claim has a **Why / rule used** line with the rule and its citation.
-## Limits (read these first)
+## Limits in detail
 - **Amazon.in only**, product pages only (see Supported product URLs).
 - **Descriptions can cover other variants.** A claim found only in the description or A+ text gets a caution; check the pack.
 - **Nutrition is often missing.** Amazon shows nutrition values as text on only some pages. Nutrient claims are checked only when the value, stated per 100 g (or per 100 ml), is on the page. If the page has none, the pack images are read for a nutrition table; if no row is read clearly it shows "Cannot check: nutrition not on page". It never guesses.
@@ -99,7 +131,7 @@ Possible mismatches and apparent inconsistencies first, then notes, then consist
 - **"No artificial preservatives" is treated like "no preservatives".** Natural preservatives are not told apart.
 - **Protein uses an assumed reference person.** The regulation names none. ICMR-NIN 2020 gives about 46 g a day for an adult woman and about 54 g for an adult man. A possible mismatch is shown only when the protein fails on every basis at 46 g (the benefit of the doubt). A product that passes at 46 g but fails at 54 g gets a "Borderline" note. Any one passing basis (per 100 g, per 100 ml or per 100 kcal) makes the claim compliant.
 - **Sweeteners are an information note, never a mismatch.** For sugar claims, a sweetener or polyol (sucralose, aspartame, acesulfame K, stevia, INS 950 to 968, maltitol, sorbitol, erythritol and similar) is shown as "Contains sucralose (a sweetener, not a sugar; compliant)".
-## Privacy
+## Privacy and permissions
 On a product page where a claim is found, the extension downloads up to 6 of the product's own gallery images from Amazon's image server and reads them on your computer (with the default options; see Reading pack images). It does not do this on pages with no claim. You can turn it off in options. Nothing is sent anywhere else.
 Feedback you choose to save stays in this browser's extension storage until you export or delete it. Click **Wrong flag?** under a Possible mismatch or Note to save a short record (it includes where the claim was found and whether OCR was used). **Export JSON** in the options page downloads a file. Nothing is uploaded.
 ### Permissions
@@ -134,3 +166,26 @@ Test pages in `tests/fixtures/` are **synthetic**: invented products, brands and
 - The shipped `extension/` folder contains no Open Food Facts data and no Amazon data.
 ## Licence
 MIT for ClaimCheck. See `LICENSE`. Bundled third-party files keep their own licences.
+
+## Version history
+Latest: 0.3.2. The full list is in [CHANGELOG.md](CHANGELOG.md).
+
+###  0.3.2
+- **No false "differ" alert from a partly read pack list.** Ingredient lists with nested brackets (`( )`, `[ ]`, `{ }`) and percentages are compared ingredient by ingredient. The alert needs a pack read that reached the end of the list and covers about 60% of the page list, or an ingredient on the pack that the page lacks. A partly read list shows "Pack ingredients read only in part; not compared".
+- **Claims no longer stick on "Reading pack images".** A pending claim shows "Checking pack images..." under its own headline, then its final state.
+- **A title number such as "25g High Protein" is not used as nutrition.** It is shown as context. Nutrition tables and "Protein 25 g per 100 g" lines in A+ content and the description are read.
+###  0.3.1
+- **Clearer panel: verdict first, unverifiable items grouped.** Each claim shows one headline (the strongest real result). Claims that can only be "Cannot check" (organic, traditional, lab-only claims, nutrient claims with no value) sit in a collapsed "Not checkable from page text" group that remembers its state. Rule text and citation are under "Why / rule used". The badge now reads, for example, "1 possible mismatch", "2 notes", "✓ 3 checks passed" or "Nothing checkable".
+###  0.3.0
+- **Vegan, natural / pure / fresh and organic claims** are now checked. A vegan claim next to an animal-derived ingredient, a composite food called "natural" and a compound food called "pure" are shown as an "Apparent inconsistency", with a reminder that the pack may explain it. Organic claims always show "Cannot check" (certification is not visible in page text). See "Rules in detail" and "Limits in detail".
+###  0.2.1
+- **Nutrition from pack images.** When a nutrient claim (trans fat, cholesterol, fat, saturated fat, sugars, sodium, energy, protein, fibre) cannot be checked from the page, the extension looks for a "Nutrition(al) Information" table in the pack images and uses the per 100 g (or per 100 ml) rows it reads clearly. A passing value shows "Consistent with claim (read from pack - check the photo)" with the text it read and a link to the image.
+- **Cholesterol claims are checked** when a cholesterol value is declared on the page or read from the pack.
+- **Single-ingredient packs** ("Ingredients: Cold Pressed Sunflower Oil") are now found in pack images.
+- **Page and pack ingredients are compared automatically** whenever the pack is read, and **Auto-compare with pack** is now on by default. The panel shows "Ingredients match pack" or "Page and pack ingredients differ".
+- **"Contains naturally occurring sugars"**: for a "no added sugar" claim, the pack images are searched for this statement.
+- Clearer panel wording: sources are separated with " · ", and the footer names the rules as "ClaimCheck rules" plus a short hash.
+###  0.2.0
+- **Claims from the whole product page**, with the source of each claim shown in the panel.
+- **Any product URL with an ASIN**, on www.amazon.in, amazon.in and m.amazon.in, and re-checks when the page switches product without a reload.
+- **Reads pack images (OCR)** when a claim is found but the page has no ingredients text, and compares the pack with the page text. This runs on your computer with a bundled engine. It can be turned off in the options page.
