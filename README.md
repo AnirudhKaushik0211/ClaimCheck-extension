@@ -197,6 +197,7 @@ Latest: 0.3.3. The full list is in [CHANGELOG.md](CHANGELOG.md).
 ## More projects by Anirudh
 
 - **listing-mismatch**: Catches product listings whose photo contradicts the text. [Site](https://anirudhkaushik0211.github.io/listing-mismatch/) · [GitHub](https://github.com/AnirudhKaushik0211/listing-mismatch)
+- **ListingCheck**: Flags product-listing contradictions that lead to returns. [GitHub](https://github.com/AnirudhKaushik0211/ListingCheck-extension)
 
 ---
 
