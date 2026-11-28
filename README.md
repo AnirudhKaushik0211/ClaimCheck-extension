@@ -52,8 +52,8 @@ No account, no server, no telemetry. The only request is a download of the produ
 - No accuracy rate is published. The held-out pilot (34 AI-assisted labels) is too small for one.
 - Details are under "Limits in detail" below.
 
-## Built by
-Anirudh Kaushik, who specified the product, rules and evaluation; implemented with AI coding agents.
+## How it was made
+Specified by Anirudh Kaushik (product, rules and evaluation); implemented with AI coding agents.
 
 ## Install
 The extension is not on any store. You load it from a folder, in two minutes.
@@ -189,3 +189,12 @@ Latest: 0.3.2. The full list is in [CHANGELOG.md](CHANGELOG.md).
 - **Claims from the whole product page**, with the source of each claim shown in the panel.
 - **Any product URL with an ASIN**, on www.amazon.in, amazon.in and m.amazon.in, and re-checks when the page switches product without a reload.
 - **Reads pack images (OCR)** when a claim is found but the page has no ingredients text, and compares the pack with the page text. This runs on your computer with a bundled engine. It can be turned off in the options page.
+
+## More projects by Anirudh
+
+- **listing-mismatch**: Catches product listings whose photo contradicts the text. [Site](https://anirudhkaushik0211.github.io/listing-mismatch/) · [GitHub](https://github.com/AnirudhKaushik0211/listing-mismatch)
+
+---
+
+Built by Anirudh Kaushik, Account Consultant at Amazon, working on catalogue quality. [LinkedIn](https://www.linkedin.com/in/anirudh-kaushik0211/)  
+<sub>Personal project. Not affiliated with, endorsed by, or using any data from Amazon.</sub>
