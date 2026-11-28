@@ -72,7 +72,7 @@ test('lists records newest first using text only, and exports the documented JSO
   assert.equal(blobs.length, 1);
   const data = JSON.parse(await blobText(blobs[0]));
   assert.equal(data.schema, 'claimcheck-feedback/2');
-  assert.equal(data.extensionVersion, '0.3.1');
+  assert.equal(data.extensionVersion, '0.3.2');
   assert.deepEqual(Object.keys(data.records[0]).filter((k) => k === 'claimSources' || k === 'viaOcr'), ['claimSources', 'viaOcr']);
   assert.deepEqual(data.rulesSource, { source: 'off-claims', commit: data.rulesSource.commit });
   assert.match(data.rulesSource.commit, /^[0-9a-f]{40}$/);

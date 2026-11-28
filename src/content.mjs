@@ -12,6 +12,7 @@ import { parsePackNutrition } from './pack-nutrition.mjs';
 import { findDisclaimer } from './ocr-hits.mjs';
 const RETRY_DELAYS_MS = [1000, 2500, 5000];
 const NAV_DEBOUNCE_MS = 400;
+const SETTLE_GRACE_MS = 4000;
 const NAV_POLL_MS = 1000;
 const MAX_CACHE_ENTRIES = 200;
 const DAY_MS = 86400000;
@@ -122,10 +123,11 @@ function present() {
     } else if (running) run.view.ocr = { phase: 'running', index: job.index, total: job.total };
     else run.view.ocr = { phase: ended ? 'none' : job.phase === 'failed' ? 'failed' : job.phase };
   } else if (a.ing) {
-    const diff = assessDifference(f.ingredients.text, a.ing.best.text);
+    const diff = assessDifference(f.ingredients.text, a.ing.best.text, { complete: a.ing.best.complete });
     // The alert needs a refined read, or a quick read that was confident enough.
     const reliable = a.ing.refined || a.ing.confidence >= OCR_CONFIG.negativeClaimMinConfidence;
-    run.view.compare = { phase: running ? 'running' : 'done', diff, alert: diff.differs && reliable, match: !diff.differs && reliable && !running, snippet: a.ing.best.snippet, refined: a.ing.refined, imageIndex: a.ing.index };
+    // A partial read (no list end reached, or little of the page list covered) is never compared; the panel says so.
+    run.view.compare = { phase: running ? 'running' : 'done', diff, partial: diff.partial, alert: diff.differs && reliable, match: !diff.differs && !diff.partial && reliable && !running, snippet: a.ing.best.snippet, refined: a.ing.refined, imageIndex: a.ing.index };
   } else if (running) run.view.compare = { phase: 'running' };
   else run.view.compare = { phase: ended ? 'none' : job.phase === 'failed' ? 'failed' : 'idle' };
   run.results = evaluate(f);
@@ -154,13 +156,13 @@ function runOcr(gen, want) {
     present();
     return;
   }
-  run.view.job = { phase: 'running', index: 0, total: f.imageUrls.length };
+  run.view.job = { phase: 'running', index: 0, total: f.imageUrls.length, nutrition: left.nutrition };
   present();
   const live = () => gen === run.gen;
   run.job = startOcr(f.imageUrls, {
     onProgress: (p) => {
       if (!live()) return;
-      run.view.job = { phase: 'running', pass: p.pass, index: p.index, total: p.total };
+      run.view.job = { phase: 'running', pass: p.pass, index: p.index, total: p.total, nutrition: left.nutrition };
       present();
     },
     onText: (t) => {
@@ -184,6 +186,14 @@ function runOcr(gen, want) {
       present();
     }
   }, globalThis.chrome, { want: left, skip });
+  // Safety net: the job has its own caps; if it is still open shortly after them, settle it so no claim stays on 'Reading...'.
+  const mine = run.job;
+  later(() => {
+    if (!live() || run.job !== mine || run.view.job.phase !== 'running') return;
+    stopJob();
+    run.view.job = { phase: 'done' };
+    present();
+  }, OCR_CONFIG.totalMs + SETTLE_GRACE_MS);
 }
 function wantFor(ingredientsOnly = false) {
   const n = needs(run.pageResults, run.page);

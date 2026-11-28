@@ -43,6 +43,8 @@ export const STRINGS = {
   packNutritionTitle: 'Nutrition from pack (read by OCR \u2014 check the photo)',
   packNutritionNote: 'Only rows read clearly are shown. Unclear rows are left out.',
   packNutritionNone: 'No nutrition table was read clearly from the pack images.',
+  checkingPack: 'Checking pack images\u2026',
+  partialRead: 'Pack ingredients read only in part; not compared',
   differsTag: 'differs',
   disclaimerPack: 'Pack shows "Contains naturally occurring sugars" (read by OCR; check the image).',
   disclaimerNone: 'The statement "CONTAINS NATURALLY OCCURRING SUGARS" that Reg 6(1)(b) asks for when sugars are naturally present was not found on the page or the pack images read (OCR may miss small text).',
@@ -199,7 +201,10 @@ export function resultSentence(r) {
   return [`No conflict found: ${q}. No matching ingredient in the page text. Text only; the pack photo is the reference.`];
 }
 const HEAD_RANK = { mismatch: 0, note: 1, none: 2, info: 3, 'cannot-check': 4 };
-const BUCKET_ORDER = ['mismatch', 'note', 'pass', 'minor', 'nothing'];
+const BUCKET_ORDER = ['mismatch', 'note', 'pass', 'pending', 'minor', 'nothing'];
+const PENDING_REASONS = new Set(['no-nutrition', 'nutrition-basis-unclear', 'needs-declared-value']);
+// A nutrient claim waits on the pack read while a job that looks for nutrition is running; once it settles the claim shows its final state.
+const isPending = (head, job) => head.tier === 'cannot-check' && head.check === 'nutrition' && PENDING_REASONS.has(head.reason) && Boolean(job) && job.phase === 'running' && job.nutrition !== false;
 const QUALIFIER_NOTE = /composite food; the food itself is not called natural/;
 // Minor: an info-only claim (for example a compliant sweetener) or a natural-claim note that only says a word describes one ingredient of a composite food (e.g. "natural antioxidants").
 const isMinorNote = (r) => r.tier === 'note' && r.claim === 'natural' && QUALIFIER_NOTE.test((r.detail && r.detail.text) || '');
@@ -208,7 +213,7 @@ const isMinorNote = (r) => r.tier === 'note' && r.claim === 'natural' && QUALIFI
  * result, its cannot-check result. unverified holds the cannot-check results that sit under a real headline.
  * bucket: mismatch | note | pass | minor | nothing.
  */
-export function summarizeClaims(results) {
+export function summarizeClaims(results, job) {
   const map = new Map();
   for (const r of results) {
     if (!map.has(r.claim)) map.set(r.claim, []);
@@ -221,7 +226,7 @@ export function summarizeClaims(results) {
     const bucket = head.tier === 'mismatch' ? 'mismatch'
       : head.tier === 'info' ? 'minor'
         : head.tier === 'note' ? (real.every(isMinorNote) ? 'minor' : 'note')
-        : head.tier === 'none' ? 'pass' : 'nothing';
+        : head.tier === 'none' ? 'pass' : isPending(head, job) ? 'pending' : 'nothing';
     return { claim: head.claim, head, real, unverified: sorted.filter((r) => r.tier === 'cannot-check' && real.length), blocks: real.length ? real : sorted, bucket };
   });
 }
@@ -232,6 +237,7 @@ export function badgeSummary(cards) {
   if (n('mismatch')) return plural(n('mismatch'), 'possible mismatch', 'possible mismatches');
   if (n('note')) return plural(n('note'), 'note', 'notes');
   if (n('pass')) return '\u2713 ' + plural(n('pass'), 'check passed', 'checks passed') + (cards.filter((c) => c.bucket === 'pass').every((c) => c.head.fromPack) ? ' (pack read by OCR)' : '');
+  if (n('pending')) return STRINGS.checkingPack;
   if (n('minor')) return plural(n('minor'), 'minor note', 'minor notes');
   return 'Nothing checkable';
 }
@@ -293,9 +299,11 @@ function ruleDetails(doc, rule, unverified = []) {
   for (const r of unverified) d.appendChild(el(doc, 'p', { text: resultSentence(r).join('') }));
   return d;
 }
+const titleMentionText = (v) => `Title mentions "${v}"; basis not stated`;
 function nutritionJobNote(doc, body, r, ctx, facts) {
   if (r.check !== 'nutrition' || !ctx.job) return;
   if (ctx.job.phase === 'running') body.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.reading}\u2026`, attrs: { role: 'status' } }));
+  else if (ctx.job.phase === 'failed' && !(facts.packNutrition && facts.packNutrition.rows && facts.packNutrition.rows.length)) body.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.failed }));
   else if (ctx.job.phase === 'done' && !(facts.packNutrition && facts.packNutrition.rows && facts.packNutrition.rows.length)) body.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.packNutritionNone }));
 }
 
@@ -319,6 +327,7 @@ function buildBlock(doc, r, ctx, facts, uid) {
     body.appendChild(el(doc, 'p', { cls: 'small', text: `Read from gallery image ${r.detail.imageIndex}.` }));
     if (act.openImage) body.appendChild(button(doc, STRINGS.openImage, () => act.openImage(r.detail.imageIndex)));
   }
+  if (r.titleMention) body.appendChild(el(doc, 'p', { cls: 'small', text: titleMentionText(r.titleMention) }));
   if (r.tier === 'cannot-check') nutritionJobNote(doc, body, r, ctx, facts);
 
   row.appendChild(body);
@@ -382,7 +391,7 @@ function compareView(doc, d, facts, ctx) {
   } else if (cmp.phase === 'done') {
     const diff = cmp.diff || { onlyOnPack: [], onlyOnPage: [] };
     const none = !diff.onlyOnPack.length && !diff.onlyOnPage.length;
-    d.appendChild(el(doc, 'p', { cls: 'small', text: none ? STRINGS.sameAsPack : STRINGS.differs }));
+    d.appendChild(el(doc, 'p', { cls: 'small', text: none ? (cmp.partial ? STRINGS.partialRead : STRINGS.sameAsPack) : STRINGS.differs }));
     if (cmp.imageIndex && act.openImage) d.appendChild(button(doc, STRINGS.openImage, () => act.openImage(cmp.imageIndex)));
     if (diff.onlyOnPack.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
     if (diff.onlyOnPage.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
@@ -490,6 +499,12 @@ function buildCard(doc, card, ctx, facts, uidBase) {
   g.appendChild(chips);
   if (first.confidence === 'stated-in-description') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.descriptionCaution }));
   if (first.confidence === 'from-image') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.imageCaution }));
+  if (card.bucket === 'pending') {
+    g.appendChild(el(doc, 'p', { cls: 'msg', text: STRINGS.checkingPack, attrs: { role: 'status' } }));
+    if (first.titleMention) g.appendChild(el(doc, 'p', { cls: 'small', text: titleMentionText(first.titleMention) }));
+    g.appendChild(ruleDetails(doc, first.rule, []));
+    return g;
+  }
   card.blocks.forEach((r, i) => g.appendChild(buildBlock(doc, r, ctx, facts, uidBase + i)));
   if (card.unverified.length) {
     g.appendChild(el(doc, 'p', { cls: 'small unverified', text: unverifiedLine(card.unverified) }));
@@ -548,7 +563,7 @@ function collapsedGroup(doc, cls, title, cards, ctx, facts, uidStart, persist) {
 
 const differAlert = (ctx) => Boolean(ctx.compare && ctx.compare.alert);
 function buildWrap(doc, results, facts, ctx, host, shadow, open) {
-  const cards = summarizeClaims(results);
+  const cards = summarizeClaims(results, ctx.job);
   const wrap = el(doc, 'div', { cls: 'wrap' });
   const panel = el(doc, 'div', { cls: 'panel', attrs: { role: 'region', 'aria-label': 'ClaimCheck results' } });
   panel.hidden = !open;
@@ -581,6 +596,8 @@ function buildWrap(doc, results, facts, ctx, host, shadow, open) {
       if (ctx.actions && ctx.actions.openImage) note.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(ctx.compare.imageIndex)));
     }
     panel.appendChild(note);
+  } else if (ctx.compare && ctx.compare.partial && ctx.compare.phase === 'done') {
+    panel.appendChild(el(doc, 'p', { cls: 'small partialnote', text: STRINGS.partialRead, attrs: { role: 'status' } }));
   }
   let uid = 0;
   for (const bucket of BUCKET_ORDER) {

@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.3.1","rulesCommit":"5eadd263ff581034a6392aa655d5a4e1b9baa108","rulesSha256":"c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931"});
+const BUILD_INFO = Object.freeze({"version":"0.3.2","rulesCommit":"5eadd263ff581034a6392aa655d5a4e1b9baa108","rulesSha256":"c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931"});
 // ---- text ----
 // Text helpers. Pure functions; page text is untrusted and only ever handled as strings.
 
@@ -34,9 +34,12 @@ function textOf(el, maxChars = 40000) {
     const tag = String(node.tagName).toUpperCase();
     if (SKIP_TAGS.has(tag)) return;
     const block = BLOCK_TAGS.has(tag);
+    const cell = tag === 'TD' || tag === 'TH';
     if (block) parts.push('\n');
+    else if (cell) parts.push(' ');
     for (let c = node.firstChild; c; c = c.nextSibling) walk(c);
     if (block) parts.push('\n');
+    else if (cell) parts.push(' ');
   };
   walk(el);
   return normalizeText(parts.join(''));

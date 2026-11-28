@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.3.1","rulesCommit":"5eadd263ff581034a6392aa655d5a4e1b9baa108","rulesSha256":"c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931"});
+const BUILD_INFO = Object.freeze({"version":"0.3.2","rulesCommit":"5eadd263ff581034a6392aa655d5a4e1b9baa108","rulesSha256":"c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931"});
 // ---- vendor/rules ----
 // Rules engine for "label claims vs ingredients". Pure functions only.
 // No imports, no I/O, no DOM, no Node APIs: runs unchanged in Node and in a browser.
@@ -940,9 +940,12 @@ function textOf(el, maxChars = 40000) {
     const tag = String(node.tagName).toUpperCase();
     if (SKIP_TAGS.has(tag)) return;
     const block = BLOCK_TAGS.has(tag);
+    const cell = tag === 'TD' || tag === 'TH';
     if (block) parts.push('\n');
+    else if (cell) parts.push(' ');
     for (let c = node.firstChild; c; c = c.nextSibling) walk(c);
     if (block) parts.push('\n');
+    else if (cell) parts.push(' ');
   };
   walk(el);
   return normalizeText(parts.join(''));
@@ -1356,6 +1359,19 @@ function readDetailRows(doc) {
   const seen = new Set();
   return rows.filter((r) => { const k = r.label.toLowerCase() + '|' + r.value.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
+const NUTRITION_TABLE_SELECTOR = '#aplus table, #aplus_feature_div table, #aplusBatch table, .aplus-v2 table, [data-feature-name="aplus"] table, #productDescription table, #productDescription_feature_div table, table.a-keyvalue';
+const NUTRIENT_WORD_RE = /\b(?:protein|energy|calories?|fat|sugars?|sodium|fib(?:re|er)|cholesterol)\b/i;
+const MAX_NUTRITION_TABLES = 6;
+/** Text of the tables in A+ content, the description and key-value tables that name nutrients, one row per line. Page text only. */
+function readNutritionTables(doc) {
+  const out = [];
+  for (const table of doc.querySelectorAll(NUTRITION_TABLE_SELECTOR)) {
+    if (out.length >= MAX_NUTRITION_TABLES) break;
+    const text = textOf(table, 6000);
+    if (NUTRIENT_WORD_RE.test(text)) out.push(clip(text, 4000));
+  }
+  return out;
+}
 function metaFromRows(rows) {
   const meta = {};
   for (const { label, value } of rows) {
@@ -1465,7 +1481,7 @@ function readPage(doc, pathname, search) {
       if (text.length >= 3) facts.ingredients = { text, source: 'product-details', truncated: row.value.length > MAX_INGREDIENTS };
     }
   }
-  facts.nutritionTexts = [...sectionTexts, ...facts.bulletTexts];
+  facts.nutritionTexts = [...sectionTexts, ...facts.bulletTexts, ...safe('nutrition-tables', () => readNutritionTables(doc), [])];
   facts.meta = metaFromRows(rows);
   facts.brand = safe('brand', () => readBrand(doc, rows), '');
   const cs = facts.claimSources;
@@ -1701,14 +1717,27 @@ function cleanOcrText(raw) {
   else t = t.replace(/\b[lI1|]ngred[il1]ents?(?=\s*[:\-\u2013\u2014])/i, 'Ingredients');
   return t;
 }
-/** { text, truncated, snippet } of the ingredients block in OCR text, or null. */
+// Words that open the next section of a label, so the ingredients list before them was read to its end.
+const END_MARKER_RE = new RegExp('^\\W*(?:' + NEXT_HEADING_RE.source + '|contains?|may\\s+contain)', 'i');
+/**
+ * True when the list was read to its end: it finishes with a full stop, or the OCR text right after it opens a new section
+ * (Contains, Allergen, Store, Nutrition, Mfd/Mkt ...). A list that simply stops (a crop or a cut-off label) is not complete.
+ */
+function listReachedEnd(cleaned, headingEnd, list) {
+  if (/\.\s*$/.test(list)) return true;
+  const rest = String(cleaned || '').slice(headingEnd).replace(/\s+/g, ' ').trim();
+  const at = rest.indexOf(list.slice(0, 40));
+  if (at < 0) return false;
+  return END_MARKER_RE.test(rest.slice(at + list.length).replace(/^[\s.,;:|\-]+/, ''));
+}
+/** { text, truncated, snippet, complete } of the ingredients block in OCR text, or null. */
 function ocrIngredients(raw) {
   const t = cleanOcrText(raw);
   const h = findIngredientsHeading(t);
   if (!h) return null;
   // The list ends at a sentence end, a line break that does not continue the list, or the next label heading.
   const found = extractIngredients('Ingredients: ' + listAfterHeading(t, h.end));
-  return found ? { text: found.text, truncated: found.truncated, snippet: clip(found.text, SNIPPET_MAX) } : null;
+  return found ? { text: found.text, truncated: found.truncated, snippet: clip(found.text, SNIPPET_MAX), complete: listReachedEnd(t, h.end, found.text) } : null;
 }
 
 // ---- ingredient-diff ----
@@ -1732,14 +1761,40 @@ function canon(word) {
 function wordsOf(shown) {
   return shown.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w && !/^\d+$/.test(w)).map(canon);
 }
+/**
+ * Flattens an ingredient list to terms, sub-ingredients included. All bracket types ( ) [ ] { } count as one kind, a closer that
+ * does not match its opener is accepted, a stray closer is ignored, and percentages are dropped. A term followed by a bracketed
+ * sub-list of two or more items is a group heading ("Protein Blend (25%) {Soy Protein, Whey}"): it stays in the list but is
+ * never counted as missing. A last fragment cut off by an ellipsis is dropped.
+ */
 function terms(text) {
+  let t = String(text || '').replace(/[([{]\s*[<\u2264]?\s*\d{1,3}(?:[.,]\d+)?\s*%\s*[)\]}]/g, ' ').replace(/\d{1,3}(?:[.,]\d+)?\s*%/g, ' ');
+  const cut = /(?:\u2026|\.{3})\s*$/.test(t);
+  if (cut) t = t.replace(/(?:\u2026|\.{3})\s*$/, '');
   const out = [];
-  for (const part of String(text || '').split(/[,;()\[\]]|\.(?=\s|$)/)) {
-    const shown = part.replace(/\s+/g, ' ').trim();
+  const stack = [];
+  let buf = '';
+  const flush = () => {
+    const shown = buf.replace(/\s+/g, ' ').replace(/^[\s.:\-&]+|[\s.:\-&]+$/g, '').trim();
+    buf = '';
     const words = wordsOf(shown);
-    if (!words.length || words.join('').length < 2) continue;
-    out.push({ shown, words, key: words.join('') });
+    if (!words.length || words.join('').length < 2) return -1;
+    out.push({ shown, words, key: words.join(''), group: false });
+    return out.length - 1;
+  };
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (ch === ',' || ch === ';') { flush(); if (stack.length) stack[stack.length - 1].commas += 1; }
+    else if (ch === '.' && /\s/.test(t[i + 1] || ' ')) flush();
+    else if (ch === '(' || ch === '[' || ch === '{') stack.push({ idx: flush(), commas: 0 });
+    else if (ch === ')' || ch === ']' || ch === '}') {
+      flush();
+      const top = stack.pop();
+      if (top && top.idx >= 0 && top.commas >= 1) out[top.idx].group = true;
+    } else buf += ch;
   }
+  flush();
+  if (cut && out.length) out.pop();
   return out;
 }
 function distance(a, b) {
@@ -1769,7 +1824,7 @@ function unmatched(list, other) {
   const seen = new Set();
   const out = [];
   for (const t of list) {
-    if (other.some((o) => sameTerm(t, o)) || seen.has(t.key)) continue;
+    if (t.group || other.some((o) => sameTerm(t, o)) || seen.has(t.key)) continue;
     seen.add(t.key);
     out.push(t);
   }
@@ -1785,21 +1840,32 @@ function diffIngredients(pageText, packText) {
     onlyOnPage: unmatched(page, pack).slice(0, MAX_SHOWN).map((t) => t.shown)
   };
 }
+/** Share of the page's own terms (group headings excluded) that the pack list also holds, 0 to 1. */
+function coverage(page, pack) {
+  const own = page.filter((t) => !t.group);
+  if (!own.length) return 1;
+  return own.filter((t) => pack.some((o) => sameTerm(t, o))).length / own.length;
+}
+const MIN_COVERAGE = 0.6;
 /**
  * The 'Page and pack differ' decision. differs is true when at least two substantive words are unmatched on one side,
  * or one claim-relevant term (sugar or syrup alias, honey, jaggery, preservative, INS 200-299) is on one side only.
+ * opts = { complete }: whether the pack read reached the end of the list (an end marker). A read is `partial` unless it is
+ * complete and covers at least MIN_COVERAGE of the page terms. A partial read never lists page-only terms and never counts them
+ * as differences; terms on the pack but not on the page still count. Without opts the read is treated as complete, whole.
  */
-function assessDifference(pageText, packText) {
+function assessDifference(pageText, packText, opts) {
   const page = terms(pageText);
   const pack = terms(packText);
+  const cov = coverage(page, pack);
+  const partial = Boolean(opts) && !(opts.complete && cov >= MIN_COVERAGE);
   const onlyPack = unmatched(pack, page);
-  const onlyPage = unmatched(page, pack);
+  const onlyPage = partial ? [] : unmatched(page, pack);
   const words = (list) => list.reduce((n, t) => n + substantive(t), 0);
   const claimTerms = [...onlyPack, ...onlyPage].filter((t) => CLAIM_TERM_RE.test(t.shown)).map((t) => t.shown);
   const differs = words(onlyPack) >= MIN_WORDS_TO_ALERT || words(onlyPage) >= MIN_WORDS_TO_ALERT || claimTerms.length >= 1;
-  return { differs, claimTerms, onlyOnPack: onlyPack.slice(0, MAX_SHOWN).map((t) => t.shown), onlyOnPage: onlyPage.slice(0, MAX_SHOWN).map((t) => t.shown) };
+  return { differs, partial, coverage: cov, claimTerms, onlyOnPack: onlyPack.slice(0, MAX_SHOWN).map((t) => t.shown), onlyOnPage: onlyPage.slice(0, MAX_SHOWN).map((t) => t.shown) };
 }
-
 // ---- evaluate ----
 // Turns page facts into results. This is the only place that maps rule tiers to user tiers.
 
@@ -1909,6 +1975,15 @@ function packValues(pack, keys) {
   return { nutriments: Object.fromEntries(rows.map((r) => [`${r.rule.key}_100g`, r.rule.value])), rows };
 }
 const fmtNum = (x) => String(Math.round(x * 1000) / 1000);
+// A number in the title next to the nutrient ("25g High Protein") is usually per serving or per pack, never a per-100 value.
+// It is shown as context only and is not used to judge the claim.
+const TITLE_NUTRIENT = { proteins: 'protein', fiber: 'fib(?:re|er)' };
+function titleMention(title, key) {
+  const n = TITLE_NUTRIENT[key];
+  if (!n || !title) return '';
+  const m = new RegExp(String.raw`\b(\d{1,3}(?:\.\d{1,2})?)\s*(g|gm|gms|grams?)\b[\s-]*(?:of\s+)?(?:high[\s-]+|rich[\s-]+in[\s-]+)?${n}`, 'i').exec(title.normalize('NFKC'));
+  return m ? `${m[1]}${m[2].toLowerCase().startsWith('g') ? 'g' : m[2]}` : '';
+}
 function evaluateNutrition(c, facts, base) {
   const { found, nutriments } = parseNutrition(facts.nutritionTexts);
   const qty = parseQuantity(facts.meta && facts.meta.netQuantity);
@@ -1942,7 +2017,10 @@ function evaluateNutrition(c, facts, base) {
     if (tier === 'cannot-check') out.push(cannotCheck(at, 'rule-note', { text: pageWording(f.term, Boolean(pack)) }));
     else out.push({ ...at, tier, terms: [], detail: { text: pageWording(f.term, Boolean(pack)) } });
   }
-  if (!usable) out.push(cannotCheck(base, c.claim === 'cholesterol' && !have.length ? 'needs-declared-value' : have.length ? 'nutrition-basis-unclear' : 'no-nutrition'));
+  if (!usable) {
+    const mention = titleMention(facts.titleText, keys[0]);
+    out.push({ ...cannotCheck(base, c.claim === 'cholesterol' && !have.length ? 'needs-declared-value' : have.length ? 'nutrition-basis-unclear' : 'no-nutrition'), ...(mention ? { titleMention: mention } : {}) });
+  }
   else if (!out.length) out.push({ ...at, tier: 'none', terms: [], ...(pack ? { detail: { text: pack.rows.map((r) => `${r.name.toLowerCase()} ${fmtNum(r.per100.value)} ${r.per100.unit} ${facts.packNutrition.basis}`).join('; ') } } : {}) });
   if (infos.length) out.push({ ...base, tier: 'info', terms: infos });
   return out;
@@ -2268,6 +2346,8 @@ const STRINGS = {
   packNutritionTitle: 'Nutrition from pack (read by OCR \u2014 check the photo)',
   packNutritionNote: 'Only rows read clearly are shown. Unclear rows are left out.',
   packNutritionNone: 'No nutrition table was read clearly from the pack images.',
+  checkingPack: 'Checking pack images\u2026',
+  partialRead: 'Pack ingredients read only in part; not compared',
   differsTag: 'differs',
   disclaimerPack: 'Pack shows "Contains naturally occurring sugars" (read by OCR; check the image).',
   disclaimerNone: 'The statement "CONTAINS NATURALLY OCCURRING SUGARS" that Reg 6(1)(b) asks for when sugars are naturally present was not found on the page or the pack images read (OCR may miss small text).',
@@ -2424,7 +2504,10 @@ function resultSentence(r) {
   return [`No conflict found: ${q}. No matching ingredient in the page text. Text only; the pack photo is the reference.`];
 }
 const HEAD_RANK = { mismatch: 0, note: 1, none: 2, info: 3, 'cannot-check': 4 };
-const BUCKET_ORDER = ['mismatch', 'note', 'pass', 'minor', 'nothing'];
+const BUCKET_ORDER = ['mismatch', 'note', 'pass', 'pending', 'minor', 'nothing'];
+const PENDING_REASONS = new Set(['no-nutrition', 'nutrition-basis-unclear', 'needs-declared-value']);
+// A nutrient claim waits on the pack read while a job that looks for nutrition is running; once it settles the claim shows its final state.
+const isPending = (head, job) => head.tier === 'cannot-check' && head.check === 'nutrition' && PENDING_REASONS.has(head.reason) && Boolean(job) && job.phase === 'running' && job.nutrition !== false;
 const QUALIFIER_NOTE = /composite food; the food itself is not called natural/;
 // Minor: an info-only claim (for example a compliant sweetener) or a natural-claim note that only says a word describes one ingredient of a composite food (e.g. "natural antioxidants").
 const isMinorNote = (r) => r.tier === 'note' && r.claim === 'natural' && QUALIFIER_NOTE.test((r.detail && r.detail.text) || '');
@@ -2433,7 +2516,7 @@ const isMinorNote = (r) => r.tier === 'note' && r.claim === 'natural' && QUALIFI
  * result, its cannot-check result. unverified holds the cannot-check results that sit under a real headline.
  * bucket: mismatch | note | pass | minor | nothing.
  */
-function summarizeClaims(results) {
+function summarizeClaims(results, job) {
   const map = new Map();
   for (const r of results) {
     if (!map.has(r.claim)) map.set(r.claim, []);
@@ -2446,7 +2529,7 @@ function summarizeClaims(results) {
     const bucket = head.tier === 'mismatch' ? 'mismatch'
       : head.tier === 'info' ? 'minor'
         : head.tier === 'note' ? (real.every(isMinorNote) ? 'minor' : 'note')
-        : head.tier === 'none' ? 'pass' : 'nothing';
+        : head.tier === 'none' ? 'pass' : isPending(head, job) ? 'pending' : 'nothing';
     return { claim: head.claim, head, real, unverified: sorted.filter((r) => r.tier === 'cannot-check' && real.length), blocks: real.length ? real : sorted, bucket };
   });
 }
@@ -2457,6 +2540,7 @@ function badgeSummary(cards) {
   if (n('mismatch')) return plural(n('mismatch'), 'possible mismatch', 'possible mismatches');
   if (n('note')) return plural(n('note'), 'note', 'notes');
   if (n('pass')) return '\u2713 ' + plural(n('pass'), 'check passed', 'checks passed') + (cards.filter((c) => c.bucket === 'pass').every((c) => c.head.fromPack) ? ' (pack read by OCR)' : '');
+  if (n('pending')) return STRINGS.checkingPack;
   if (n('minor')) return plural(n('minor'), 'minor note', 'minor notes');
   return 'Nothing checkable';
 }
@@ -2518,9 +2602,11 @@ function ruleDetails(doc, rule, unverified = []) {
   for (const r of unverified) d.appendChild(el(doc, 'p', { text: resultSentence(r).join('') }));
   return d;
 }
+const titleMentionText = (v) => `Title mentions "${v}"; basis not stated`;
 function nutritionJobNote(doc, body, r, ctx, facts) {
   if (r.check !== 'nutrition' || !ctx.job) return;
   if (ctx.job.phase === 'running') body.appendChild(el(doc, 'p', { cls: 'small', text: `${STRINGS.reading}\u2026`, attrs: { role: 'status' } }));
+  else if (ctx.job.phase === 'failed' && !(facts.packNutrition && facts.packNutrition.rows && facts.packNutrition.rows.length)) body.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.failed }));
   else if (ctx.job.phase === 'done' && !(facts.packNutrition && facts.packNutrition.rows && facts.packNutrition.rows.length)) body.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.packNutritionNone }));
 }
 
@@ -2544,6 +2630,7 @@ function buildBlock(doc, r, ctx, facts, uid) {
     body.appendChild(el(doc, 'p', { cls: 'small', text: `Read from gallery image ${r.detail.imageIndex}.` }));
     if (act.openImage) body.appendChild(button(doc, STRINGS.openImage, () => act.openImage(r.detail.imageIndex)));
   }
+  if (r.titleMention) body.appendChild(el(doc, 'p', { cls: 'small', text: titleMentionText(r.titleMention) }));
   if (r.tier === 'cannot-check') nutritionJobNote(doc, body, r, ctx, facts);
 
   row.appendChild(body);
@@ -2607,7 +2694,7 @@ function compareView(doc, d, facts, ctx) {
   } else if (cmp.phase === 'done') {
     const diff = cmp.diff || { onlyOnPack: [], onlyOnPage: [] };
     const none = !diff.onlyOnPack.length && !diff.onlyOnPage.length;
-    d.appendChild(el(doc, 'p', { cls: 'small', text: none ? STRINGS.sameAsPack : STRINGS.differs }));
+    d.appendChild(el(doc, 'p', { cls: 'small', text: none ? (cmp.partial ? STRINGS.partialRead : STRINGS.sameAsPack) : STRINGS.differs }));
     if (cmp.imageIndex && act.openImage) d.appendChild(button(doc, STRINGS.openImage, () => act.openImage(cmp.imageIndex)));
     if (diff.onlyOnPack.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
     if (diff.onlyOnPage.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
@@ -2715,6 +2802,12 @@ function buildCard(doc, card, ctx, facts, uidBase) {
   g.appendChild(chips);
   if (first.confidence === 'stated-in-description') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.descriptionCaution }));
   if (first.confidence === 'from-image') g.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.imageCaution }));
+  if (card.bucket === 'pending') {
+    g.appendChild(el(doc, 'p', { cls: 'msg', text: STRINGS.checkingPack, attrs: { role: 'status' } }));
+    if (first.titleMention) g.appendChild(el(doc, 'p', { cls: 'small', text: titleMentionText(first.titleMention) }));
+    g.appendChild(ruleDetails(doc, first.rule, []));
+    return g;
+  }
   card.blocks.forEach((r, i) => g.appendChild(buildBlock(doc, r, ctx, facts, uidBase + i)));
   if (card.unverified.length) {
     g.appendChild(el(doc, 'p', { cls: 'small unverified', text: unverifiedLine(card.unverified) }));
@@ -2773,7 +2866,7 @@ function collapsedGroup(doc, cls, title, cards, ctx, facts, uidStart, persist) {
 
 const differAlert = (ctx) => Boolean(ctx.compare && ctx.compare.alert);
 function buildWrap(doc, results, facts, ctx, host, shadow, open) {
-  const cards = summarizeClaims(results);
+  const cards = summarizeClaims(results, ctx.job);
   const wrap = el(doc, 'div', { cls: 'wrap' });
   const panel = el(doc, 'div', { cls: 'panel', attrs: { role: 'region', 'aria-label': 'ClaimCheck results' } });
   panel.hidden = !open;
@@ -2806,6 +2899,8 @@ function buildWrap(doc, results, facts, ctx, host, shadow, open) {
       if (ctx.actions && ctx.actions.openImage) note.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(ctx.compare.imageIndex)));
     }
     panel.appendChild(note);
+  } else if (ctx.compare && ctx.compare.partial && ctx.compare.phase === 'done') {
+    panel.appendChild(el(doc, 'p', { cls: 'small partialnote', text: STRINGS.partialRead, attrs: { role: 'status' } }));
   }
   let uid = 0;
   for (const bucket of BUCKET_ORDER) {
@@ -2866,6 +2961,7 @@ function renderBadge(doc, results, facts, ctx) {
 // Entry point of the content script. Runs on Amazon.in product pages and again when the ASIN changes without a reload.
 const RETRY_DELAYS_MS = [1000, 2500, 5000];
 const NAV_DEBOUNCE_MS = 400;
+const SETTLE_GRACE_MS = 4000;
 const NAV_POLL_MS = 1000;
 const MAX_CACHE_ENTRIES = 200;
 const DAY_MS = 86400000;
@@ -2976,10 +3072,11 @@ function present() {
     } else if (running) run.view.ocr = { phase: 'running', index: job.index, total: job.total };
     else run.view.ocr = { phase: ended ? 'none' : job.phase === 'failed' ? 'failed' : job.phase };
   } else if (a.ing) {
-    const diff = assessDifference(f.ingredients.text, a.ing.best.text);
+    const diff = assessDifference(f.ingredients.text, a.ing.best.text, { complete: a.ing.best.complete });
     // The alert needs a refined read, or a quick read that was confident enough.
     const reliable = a.ing.refined || a.ing.confidence >= OCR_CONFIG.negativeClaimMinConfidence;
-    run.view.compare = { phase: running ? 'running' : 'done', diff, alert: diff.differs && reliable, match: !diff.differs && reliable && !running, snippet: a.ing.best.snippet, refined: a.ing.refined, imageIndex: a.ing.index };
+    // A partial read (no list end reached, or little of the page list covered) is never compared; the panel says so.
+    run.view.compare = { phase: running ? 'running' : 'done', diff, partial: diff.partial, alert: diff.differs && reliable, match: !diff.differs && !diff.partial && reliable && !running, snippet: a.ing.best.snippet, refined: a.ing.refined, imageIndex: a.ing.index };
   } else if (running) run.view.compare = { phase: 'running' };
   else run.view.compare = { phase: ended ? 'none' : job.phase === 'failed' ? 'failed' : 'idle' };
   run.results = evaluate(f);
@@ -3008,13 +3105,13 @@ function runOcr(gen, want) {
     present();
     return;
   }
-  run.view.job = { phase: 'running', index: 0, total: f.imageUrls.length };
+  run.view.job = { phase: 'running', index: 0, total: f.imageUrls.length, nutrition: left.nutrition };
   present();
   const live = () => gen === run.gen;
   run.job = startOcr(f.imageUrls, {
     onProgress: (p) => {
       if (!live()) return;
-      run.view.job = { phase: 'running', pass: p.pass, index: p.index, total: p.total };
+      run.view.job = { phase: 'running', pass: p.pass, index: p.index, total: p.total, nutrition: left.nutrition };
       present();
     },
     onText: (t) => {
@@ -3038,6 +3135,14 @@ function runOcr(gen, want) {
       present();
     }
   }, globalThis.chrome, { want: left, skip });
+  // Safety net: the job has its own caps; if it is still open shortly after them, settle it so no claim stays on 'Reading...'.
+  const mine = run.job;
+  later(() => {
+    if (!live() || run.job !== mine || run.view.job.phase !== 'running') return;
+    stopJob();
+    run.view.job = { phase: 'done' };
+    present();
+  }, OCR_CONFIG.totalMs + SETTLE_GRACE_MS);
 }
 function wantFor(ingredientsOnly = false) {
   const n = needs(run.pageResults, run.page);

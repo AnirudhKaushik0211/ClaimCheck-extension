@@ -100,6 +100,19 @@ export function readDetailRows(doc) {
   const seen = new Set();
   return rows.filter((r) => { const k = r.label.toLowerCase() + '|' + r.value.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
+const NUTRITION_TABLE_SELECTOR = '#aplus table, #aplus_feature_div table, #aplusBatch table, .aplus-v2 table, [data-feature-name="aplus"] table, #productDescription table, #productDescription_feature_div table, table.a-keyvalue';
+const NUTRIENT_WORD_RE = /\b(?:protein|energy|calories?|fat|sugars?|sodium|fib(?:re|er)|cholesterol)\b/i;
+const MAX_NUTRITION_TABLES = 6;
+/** Text of the tables in A+ content, the description and key-value tables that name nutrients, one row per line. Page text only. */
+export function readNutritionTables(doc) {
+  const out = [];
+  for (const table of doc.querySelectorAll(NUTRITION_TABLE_SELECTOR)) {
+    if (out.length >= MAX_NUTRITION_TABLES) break;
+    const text = textOf(table, 6000);
+    if (NUTRIENT_WORD_RE.test(text)) out.push(clip(text, 4000));
+  }
+  return out;
+}
 function metaFromRows(rows) {
   const meta = {};
   for (const { label, value } of rows) {
@@ -209,7 +222,7 @@ export function readPage(doc, pathname, search) {
       if (text.length >= 3) facts.ingredients = { text, source: 'product-details', truncated: row.value.length > MAX_INGREDIENTS };
     }
   }
-  facts.nutritionTexts = [...sectionTexts, ...facts.bulletTexts];
+  facts.nutritionTexts = [...sectionTexts, ...facts.bulletTexts, ...safe('nutrition-tables', () => readNutritionTables(doc), [])];
   facts.meta = metaFromRows(rows);
   facts.brand = safe('brand', () => readBrand(doc, rows), '');
   const cs = facts.claimSources;

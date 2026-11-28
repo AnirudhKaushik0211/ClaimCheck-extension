@@ -1,11 +1,24 @@
 # Changelog
+
+## 0.3.2
+Fixes found on a live muesli page: a false "Page and pack ingredients differ" alert, a nutrition claim stuck on "Reading pack images", and a title number read as nutrition. The shared rules (src/vendor/rules.mjs) are unchanged.
+### Fixed
+- **Ingredient lists with nested brackets.** `( )`, `[ ]` and `{ }` are now one kind of bracket, a closing bracket of another kind ("(Rolled Oats, Ragi Flakes}") is accepted, a stray closer is ignored, and percentages ("(34%)", "Cocoa Powder (6%)") are dropped. Sub-ingredients are compared one by one. A group heading with a sub-list ("Protein Blend (25%) {Soy Protein, Whey}") is never reported as missing, and a last fragment cut by an ellipsis is dropped. Stray brackets no longer appear in the lists of differences.
+- **Partial pack reads no longer raise "Page and pack ingredients differ".** A pack read counts as complete only when it reached the end of the list (a full stop, or a following section such as Contains, Allergen, Store, Nutrition, Mfd/Mkt) and covers at least about 60% of the page's ingredient terms. On a complete read the old trigger is unchanged (two or more unmatched ingredient words, or one sugar, syrup, honey, jaggery or preservative term on one side only). On a partial read page-only terms are never listed or counted; terms found on the pack but not on the page still raise the alert. A partial read shows a neutral line, "Pack ingredients read only in part; not compared", and never "Ingredients match pack".
+- **A nutrient claim no longer sticks on "Reading pack images".** While the pack read runs, the claim sits under its own headline ("Checking pack images..."), and the badge reads "Checking pack images...", instead of under "Not checkable from page text". If the job is still open shortly after its 20 second cap, it is closed. Every claim then shows its final state: the result, "No nutrition table was read clearly from the pack images", or "Pack images could not be read".
+- **A title number is not nutrition.** "25g" next to "High Protein" in the title is usually per serving or per pack. It is not used as a value; the panel shows `Title mentions "25g"; basis not stated` under the claim.
+### Added
+- **Nutrition in A+ content and the description.** Tables in A+ content, the product description and key-value tables, and lines such as "Protein 25 g per 100 g", are read as page nutrition when they state a per 100 g or per 100 ml value. Table cells are now separated by a space when page text is read.
+- "No refined sugar" is still a different claim and never a mismatch; "High Fibre" is detected and handled like "High Protein".
 ## 0.3.1
 Clearer panel: verdict first, unverifiable items grouped. No change to the rules or to what is flagged.
 ### Changed
 - One headline per claim: the strongest real result (possible mismatch or apparent inconsistency, then note, then "No conflict found"). Parts that page text can never settle (the vegan logo, the animal-testing rule, organic certification) are now a small line under the headline, "Not checkable from text: ...", instead of the headline.
 - Panel order: possible mismatches, notes, consistent claims, then two collapsed groups: "Minor notes" (for example "natural antioxidants" on a composite food, or a compliant sweetener) and "Not checkable from page text (N)". The second group holds claims whose only result is "Cannot check" (organic, traditional/original/authentic, lab-only claims, nutrient claims with no value found). It stays collapsed and remembers whether you opened it (stored in chrome.storage.local).
 - The rule text and its citation moved into a collapsed "Why / rule used" line under each claim.
-- The badge shows a summary of the strongest result: "1 possible mismatch", "2 notes", "✓ 3 checks passed", "1 minor note", or "Nothing checkable". It no longer says "cannot check" when any claim has a real result.## 0.3.0
+- The badge shows a summary of the strongest result: "1 possible mismatch", "2 notes", "✓ 3 checks passed", "1 minor note", or "Nothing checkable". It no longer says "cannot check" when any claim has a real result.
+
+## 0.3.0
 ### Added
 - Three claim families, read from the title, bullets, product details, description and A+ text like every other claim, and judged from the ingredient text:
   - **Vegan** ("vegan", "100% vegan", "Diet type: Vegan", and "plant-based" as a note only). An animal-derived ingredient (milk, whey, casein, lactose, butter, ghee, cream, cheese, curd, paneer, khoa, egg, honey, beeswax, gelatin, collagen, fish, meat, lard, shellac, carmine, isinglass, lanolin) is an "Apparent inconsistency". A "may contain milk" advisory, INS 471/472, L-cysteine, flavours and vitamin D3 are notes ("could be animal-derived; check with the brand"). Plant items such as cocoa butter, coconut milk and eggplant are not matched. The vegan logo and the animal-testing rule cannot be checked from text. Source: FSS (Vegan Foods) Regulations, 2022, Reg 2(1)(a), 3(2), 3(4), 4(2).

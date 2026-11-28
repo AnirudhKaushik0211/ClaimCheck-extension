@@ -258,8 +258,8 @@ test('nutrient claims Cannot check on the page: the pack read looks for the nutr
   await tick();
   assert.equal(chrome.ports.length, 1, 'auto-read runs for the nutrient claims even with Auto-compare off');
   assert.deepEqual(JSON.parse(JSON.stringify(chrome.ports[0].sent[0].want)), { ingredients: true, nutrition: true, disclaimer: false });
-  assert.match(r.shadow.textContent, /Cannot check: cholesterol needs a declared value/);
-  assert.match(r.shadow.textContent, /Reading pack images\u2026/);
+  assert.match(r.shadow.textContent, /Checking pack images\u2026/, 'a pending claim shows under its own headline');
+  assert.doesNotMatch(r.shadow.textContent, /Cannot check: cholesterol needs a declared value/, 'not Cannot check while the job is running');
   const sourceLines = [...new Set([...r.shadow.querySelectorAll('.chip')].map((c) => c.parentNode.textContent))];
   assert.deepEqual(sourceLines, ['Product details: Specialty', 'Product details: Specialty \u00b7 Description'], 'sources are deduped and joined with a middle dot');
   finish(chrome.ports[0], [labelText()]);

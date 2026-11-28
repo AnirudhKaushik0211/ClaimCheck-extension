@@ -30,9 +30,12 @@ export function textOf(el, maxChars = 40000) {
     const tag = String(node.tagName).toUpperCase();
     if (SKIP_TAGS.has(tag)) return;
     const block = BLOCK_TAGS.has(tag);
+    const cell = tag === 'TD' || tag === 'TH';
     if (block) parts.push('\n');
+    else if (cell) parts.push(' ');
     for (let c = node.firstChild; c; c = c.nextSibling) walk(c);
     if (block) parts.push('\n');
+    else if (cell) parts.push(' ');
   };
   walk(el);
   return normalizeText(parts.join(''));

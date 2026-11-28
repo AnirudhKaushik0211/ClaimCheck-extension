@@ -111,6 +111,15 @@ function packValues(pack, keys) {
   return { nutriments: Object.fromEntries(rows.map((r) => [`${r.rule.key}_100g`, r.rule.value])), rows };
 }
 const fmtNum = (x) => String(Math.round(x * 1000) / 1000);
+// A number in the title next to the nutrient ("25g High Protein") is usually per serving or per pack, never a per-100 value.
+// It is shown as context only and is not used to judge the claim.
+const TITLE_NUTRIENT = { proteins: 'protein', fiber: 'fib(?:re|er)' };
+function titleMention(title, key) {
+  const n = TITLE_NUTRIENT[key];
+  if (!n || !title) return '';
+  const m = new RegExp(String.raw`\b(\d{1,3}(?:\.\d{1,2})?)\s*(g|gm|gms|grams?)\b[\s-]*(?:of\s+)?(?:high[\s-]+|rich[\s-]+in[\s-]+)?${n}`, 'i').exec(title.normalize('NFKC'));
+  return m ? `${m[1]}${m[2].toLowerCase().startsWith('g') ? 'g' : m[2]}` : '';
+}
 function evaluateNutrition(c, facts, base) {
   const { found, nutriments } = parseNutrition(facts.nutritionTexts);
   const qty = parseQuantity(facts.meta && facts.meta.netQuantity);
@@ -144,7 +153,10 @@ function evaluateNutrition(c, facts, base) {
     if (tier === 'cannot-check') out.push(cannotCheck(at, 'rule-note', { text: pageWording(f.term, Boolean(pack)) }));
     else out.push({ ...at, tier, terms: [], detail: { text: pageWording(f.term, Boolean(pack)) } });
   }
-  if (!usable) out.push(cannotCheck(base, c.claim === 'cholesterol' && !have.length ? 'needs-declared-value' : have.length ? 'nutrition-basis-unclear' : 'no-nutrition'));
+  if (!usable) {
+    const mention = titleMention(facts.titleText, keys[0]);
+    out.push({ ...cannotCheck(base, c.claim === 'cholesterol' && !have.length ? 'needs-declared-value' : have.length ? 'nutrition-basis-unclear' : 'no-nutrition'), ...(mention ? { titleMention: mention } : {}) });
+  }
   else if (!out.length) out.push({ ...at, tier: 'none', terms: [], ...(pack ? { detail: { text: pack.rows.map((r) => `${r.name.toLowerCase()} ${fmtNum(r.per100.value)} ${r.per100.unit} ${facts.packNutrition.basis}`).join('; ') } } : {}) });
   if (infos.length) out.push({ ...base, tier: 'info', terms: infos });
   return out;

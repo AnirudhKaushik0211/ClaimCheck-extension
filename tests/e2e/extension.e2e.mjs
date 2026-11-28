@@ -58,6 +58,9 @@ async function makeBottlePng(ctx, lines, { font = 'bold 17px Arial', lineH = 26 
 const BOTTLE_LINES = ['Ingredients: Cold Pressed Example Oil', 'Store in a dry place.', 'Nutritional Information', 'Per 100 g', 'Energy 900 kcal', 'Total Fat 100 g', 'Saturated Fat 12.1 g', 'Trans fat 0 g', 'Cholesterol 0 mg', 'Sodium 0.5 mg'];
 const oilPage = (asin, img) => `<!doctype html><html><body><span id="productTitle">Example Cold Pressed Sunflower Oil 1 L ${asin}</span>${gallery(img)}<table id="productDetails_techSpec_section_1"><tr><th>Specialty</th><td>Trans Fat Free, Cholesterol Free</td></tr></table><div id="important-information"><h4>Ingredients:</h4><p>Cold Pressed Example Oil</p><h4>Legal Disclaimer:</h4><p>x</p></div></body></html>`;
 const juicePage = (asin, img) => `<!doctype html><html><body><span id="productTitle">Example Juice No Added Sugar ${asin}</span>${gallery(img)}<div id="important-information"><h4>Ingredients:</h4><p>Water, apple pulp, milk solids.</p><h4>Legal Disclaimer:</h4><p>x</p></div></body></html>`;
+const NESTED_LIST = 'Whole Grains (34%) (Rolled Oats, Ragi Flakes, Jowar Flakes, Quinoa Flakes, Brown Rice Flakes}; Protein Blend (25%) {Texturized Soy Protein, Soy Protein Isolate}; Dry Fruits, Nuts & Seeds (22%) {Black Raisin, Cranberry, Almonds, Flax Seeds, Pumpkin Seeds}.';
+const nestedPage = (asin, img) => `<!doctype html><html><body><span id="productTitle">Nested Muesli 25g High Protein ${asin}</span>${gallery(img)}<div id="important-information"><h4>Ingredients:</h4><p>${NESTED_LIST}</p><h4>Legal Disclaimer:</h4><p>x</p></div></body></html>`;
+const aplusPage = (asin) => `<!doctype html><html><body><span id="productTitle">Aplus Muesli 25g High Protein ${asin}</span><div id="feature-bullets"><ul><li>Crunchy</li></ul></div><div id="aplus"><div class="aplus-v2"><h3>Nutritional Information</h3><table><tr><th>Nutrient</th><th>Per 100 g</th></tr><tr><td>Energy</td><td>380 kcal</td></tr><tr><td>Protein</td><td>25 g</td></tr></table></div></div></body></html>`;
 // The Not checkable section remembers its state, so tests open it only when it is closed.
 const expandNotCheckable = async (page) => { const d = page.locator('details.notcheck'); if (!(await d.evaluate((e) => e.open))) await d.locator(':scope > summary').click(); };
 const shadowText = (page) => page.locator('[data-claimcheck="host"]').evaluate((h) => h.shadowRoot.textContent);
@@ -115,6 +118,8 @@ for (const channel of CHANNELS) {
         '/dp/B0SYNTH033': comparePage('B0SYNTH033', 'B0SYNTHimg4'),
         '/dp/B0SYNTH034': oilPage('B0SYNTH034', 'B0SYNTHimg5'),
         '/dp/B0SYNTH035': juicePage('B0SYNTH035', 'B0SYNTHimg6'),
+        '/dp/B0SYNTH036': nestedPage('B0SYNTH036', 'B0SYNTHimg7'),
+        '/dp/B0SYNTH037': aplusPage('B0SYNTH037'),
         '/dp/B0SYNTH050': synthetic('vegan-whey'),
         '/dp/B0SYNTH051': synthetic('natural-muesli'),
         '/dp/B0SYNTH052': synthetic('organic-jaggery'),
@@ -134,6 +139,7 @@ for (const channel of CHANNELS) {
       png = await makePackPng(b.ctx);
       imageBodies.B0SYNTHimg3 = await makePackPng(b.ctx, ['Nothing to read here']);
       imageBodies.B0SYNTHimg4 = await makePackPng(b.ctx, ['INGREDIENTS: Oats, Almonds, Walnuts,', 'Cashews, Honey, Salt.']);
+      imageBodies.B0SYNTHimg7 = await makePackPng(b.ctx, ['INGREDIENTS: Whole Grains (Rolled Oats,', 'Ragi Flakes, Jowar Flakes,']);
       imageBodies.B0SYNTHimg5 = await makeBottlePng(b.ctx, BOTTLE_LINES);
       imageBodies.B0SYNTHimg6 = await makeBottlePng(b.ctx, ['Ingredients: Water, Apple Pulp,', 'Milk Solids.', 'Contains naturally occurring sugars.', 'Store in a cool place.'], { font: '15px Arial', lineH: 22 });
     });
@@ -297,6 +303,27 @@ for (const channel of CHANNELS) {
       assert.equal(await page.locator('.block.mismatch').count(), 0, 'not a rules finding');
       await page.close();
     });
+    test('nested-bracket page list and a pack image showing only half of it: no differ alert, a neutral info line', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      const page = await open('/dp/B0SYNTH036');
+      await page.locator('button.pill').click();
+      await waitShadow(page, /Pack ingredients read only in part; not compared/);
+      const text = await shadowText(page);
+      assert.ok(!/Page and pack ingredients differ/.test(text));
+      assert.ok(!/In the page text, not on the pack image/.test(text));
+      assert.equal(await page.locator('button.pill[data-cc-differ]').count(), 0);
+      await page.close();
+    });
+    test('A+ nutrition table (Protein 25 g per 100 g): High Protein is consistent and the title 25g is not used', async (t) => {
+      if (skipIfNotLoaded(t)) return;
+      const page = await open('/dp/B0SYNTH037');
+      assert.equal(await page.locator('button.pill').innerText(), 'ClaimCheck: \u2713 1 check passed');
+      await page.locator('button.pill').click();
+      const text = await shadowText(page);
+      assert.match(text, /No conflict found/);
+      assert.ok(!/Title mentions/.test(text));
+      await page.close();
+    });
     test('nutrition from a bottle-style pack image: Trans Fat Free and Cholesterol Free read from pack, table shown, compare without a click', async (t) => {
       if (skipIfNotLoaded(t)) return;
       const n0 = imageRequests.length;
@@ -355,7 +382,7 @@ for (const channel of CHANNELS) {
       assert.match(download.suggestedFilename(), /^claimcheck-feedback-\d{4}-\d{2}-\d{2}\.json$/);
       const data = JSON.parse(readFileSync(await download.path(), 'utf8'));
       assert.equal(data.schema, 'claimcheck-feedback/2');
-      assert.equal(data.extensionVersion, '0.3.1');
+      assert.equal(data.extensionVersion, '0.3.2');
       assert.equal(data.rulesSource.source, 'off-claims');
       assert.match(data.rulesSource.commit, /^[0-9a-f]{40}$/);
       assert.equal(data.records.length, 1);
