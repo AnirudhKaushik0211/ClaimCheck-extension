@@ -23,7 +23,7 @@ test('popup renders both project links with exact URLs, new tab and noopener', (
     ['Project website', WEBSITE, '_blank', 'noopener noreferrer'],
     ['Source on GitHub', GITHUB, '_blank', 'noopener noreferrer']
   ]);
-  assert.equal(doc.getElementById('links').textContent, 'Project website \u00b7 Source on GitHub \u00b7 v0.3.4');
+  assert.equal(doc.getElementById('links').textContent, 'Project website \u00b7 Source on GitHub \u00b7 v0.3.5');
   assert.equal(doc.querySelectorAll('script').length, 0);
   d.window.close();
 });

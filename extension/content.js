@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const BUILD_INFO = Object.freeze({"version":"0.3.4","rulesCommit":"5eadd263ff581034a6392aa655d5a4e1b9baa108","rulesSha256":"c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931"});
+const BUILD_INFO = Object.freeze({"version":"0.3.5","rulesCommit":"5eadd263ff581034a6392aa655d5a4e1b9baa108","rulesSha256":"c2c05b103f714fbc5087ffb41587c733335f0fb845e43849c9bb71c93cdc5931"});
 // ---- vendor/rules ----
 // Rules engine for "label claims vs ingredients". Pure functions only.
 // No imports, no I/O, no DOM, no Node APIs: runs unchanged in Node and in a browser.
@@ -1038,10 +1038,47 @@ const OCR_CONFIG = Object.freeze({
   cacheTtlDays: 30
 });
 
+// ---- units ----
+// Whole-unit reading of page text. Pure functions, no DOM.
+// A claim word can sit inside a larger unit ("palm sugar free", "sugar crash", "Pack of 100g"). These helpers find those units
+// so claim detection and nutrition parsing read the whole unit, not the part. Ported from ListingCheck 0.3.2 (same idea, ClaimCheck's own term lists).
+const NAMED_SUGAR_RE = /(?<![a-z])(?:palm|palmyra|coconut|cane|jaggery|date|brown|raw|beet|maple|icing|castor|coco|khandsari)\s+sugars?(?![a-z])/gi;
+const SUGAR_COMPOUND_RE = /(?<![a-z])sugar[\s-]?(?:cane|alcohols?|crash|rush|spike|cravings?|cubes?|beet|apple|bowl|coat(?:ed|ing)|infused|syrup)(?![a-z])/gi;
+const QTY = String.raw`\d+(?:\.\d+)?\s*(?:gms?|g|kg|ml|l)(?![a-z0-9])`;
+const PACK_BEFORE_RE = new RegExp(String.raw`(?<![a-z])(?:pack\s+of|net\s+(?:wt|weight|qty|quantity|content)|weight|wt|(?<!serving\s)size|qty|quantity)\s*[:\-]?\s*(?:\d+\s*[x\u00d7]\s*)?${QTY}`, 'gi');
+const PACK_AFTER_RE = new RegExp(String.raw`(?<![a-z0-9.])${QTY}\s*(?:pack|pouch|packet|jar|box|bottle|each|sachets?|tub|bag)(?![a-z])`, 'gi');
+const PACK_MULTI_RE = /(?<![a-z0-9.])\d+\s*[x\u00d7]\s*\d+(?:\.\d+)?\s*(?:gms?|g|kg|ml|l)(?![a-z0-9])/gi;
+const KIND_RES = [['named-sugar', NAMED_SUGAR_RE], ['sugar-compound', SUGAR_COMPOUND_RE], ['pack-size', PACK_BEFORE_RE], ['pack-size', PACK_AFTER_RE], ['pack-size', PACK_MULTI_RE]];
+/** Whole units found in text: [{kind, start, end, text}] sorted by start. Kinds: named-sugar, sugar-compound, pack-size. */
+function unitsIn(text) {
+  const s = String(text || '');
+  const out = [];
+  for (const [kind, rx] of KIND_RES) {
+    for (const m of s.matchAll(rx)) out.push({ kind, start: m.index, end: m.index + m[0].length, text: m[0] });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+/** True when [start, end) overlaps (partly or wholly) a unit of one of the kinds. */
+function overlapsUnit(text, start, end, kinds) {
+  return unitsIn(text).some((u) => kinds.includes(u.kind) && u.start < end && u.end > start);
+}
+/** True when the characters just before start and just after end are not letters or digits. */
+function isWholeWord(text, start, end) {
+  const s = String(text || '');
+  const alnum = /[\p{L}\p{N}]/u;
+  return !(start > 0 && alnum.test(s[start - 1])) && !(end < s.length && alnum.test(s[end]));
+}
+/** The text with every pack-size unit replaced by spaces of the same length (offsets stay the same). */
+function withoutPackSizes(text) {
+  let s = String(text || '');
+  for (const u of unitsIn(s)) if (u.kind === 'pack-size') s = s.slice(0, u.start) + ' '.repeat(u.end - u.start) + s.slice(u.end);
+  return s;
+}
 // ---- claims ----
 // Claim detection from the title and feature bullets. Pure functions.
 // Synonyms follow FSS Advertising and Claims Regs 2018 (Version IV, 14.12.2022) Schedule II:
 // Free = zero, no, without, negligible; Low = little, few, lite, light; High = rich; Source = source, provides, contains.
+// 0.3.5: claim words are read as whole units (src/units.mjs), range and counterpart mentions are skipped, and a brand name is not a claim.
 // This file is the extension's own detection code. The shared rules (src/vendor/rules.mjs) decide what a claim needs.
 const NM_FREE = String.raw`(?:zero|no|without|negligible|nil|free\s+(?:from|of))`;
 const NM_LOW = String.raw`(?:low|little|few|lite|light|contains?\s+a\s+small\s+amount\s+of|low\s+source\s+of)(?:\s+in)?`;
@@ -1111,7 +1148,12 @@ const CLAIM_IDS = PATTERNS.map(([id]) => id);
 const NEGATION_RE = /\b(?:not|isn['\u2019]t|aren['\u2019]t|never)\b/i;
 // "non-vegan", "non organic", "un-natural": the prefix sits right before the claim word (claim families only)
 const PREFIX_NEGATION_RE = /\b(?:non|un)[\s-]*$/i;
-const COMPARISON_RE = /\b(?:unlike|compared\s+(?:to|with)|than|versus|vs\.?|instead\s+of|as\s+opposed\s+to|other\s+brands?|regular|ordinary)\b/i;
+const COMPARISON_RE = /\b(?:unlike|compared\s+(?:to|with)|than|versus|vs\.?|instead\s+of|as\s+opposed\s+to|other\s+brands?|regular|ordinary|alternative\s+to|substitute\s+for|replaces?|similar\s+to|just\s+like|tastes?\s+like)\b/i;
+// A clause that lists a range of products or flavours is not a claim about this product ("choose from ... varieties", "our range").
+const RANGE_CUE_RE = /\b(?:varieties|assorted|assortment|flavou?rs?\s+(?:include|like|such\s+as)|choose\s+(?:from|your)|pick\s+(?:from|your)|select\s+(?:from|your)|our\s+range|range\s+(?:of|includes?)|other\s+(?:flavou?rs?|varieties|variants))\b/i;
+// "sugar free or regular", "sugar free / regular": the claim is named next to its counterpart, so it describes a choice, not this product.
+const COUNTERPART_AFTER_RE = /^\s*(?:[,/&]|and|or|vs\.?)\s*(?:regular|normal|standard|classic|plain|sweetened)\b/i;
+const SUGAR_GROUP = new Set(['sugar-free', 'low-sugar', 'no-added-sugar']);
 const DISCLAIMER_RE = /\b(?:disclaimer|may\s+contain|actual\s+product|images?\s+(?:shown|for\s+illustration)|we\s+strive|also\s+available|available\s+in|variants?)\b/i;
 const HEALTH_RE = /\b(?:help(?:s|ing)?|maintain|support|promote|manage|reduc(?:e|es|ing)|lower(?:s|ing)?|control)\b/i;
 const HEALTH_GUARDED = new Set(['cholesterol', 'low-energy', 'low-fat', 'low-saturated-fat', 'low-sugar', 'low-sodium', 'very-low-sodium', 'low-gi']);
@@ -1123,13 +1165,18 @@ function clauses(text) {
   return String(text || '').normalize('NFKC').split(/(?<=[.;!?\n|\u2022])(?!\d)/).map((c) => c.trim()).filter(Boolean);
 }
 function findInClause(claim, clause, patterns) {
-  if (clause.endsWith('?') || DISCLAIMER_RE.test(clause)) return null;
+  if (clause.endsWith('?') || DISCLAIMER_RE.test(clause) || RANGE_CUE_RE.test(clause)) return null;
+  const family = FAMILY_CLAIM_IDS.includes(claim);
   for (const rx of patterns) {
     const g = new RegExp(rx.source, rx.flags.replace('g', '') + 'g');
     for (const m of clause.matchAll(g)) {
+      const end = m.index + m[0].length;
+      if (!isWholeWord(clause, m.index, end)) continue;
+      if (!family && SUGAR_GROUP.has(claim) && overlapsUnit(clause, m.index, end, ['named-sugar', 'sugar-compound'])) continue;
+      if (!family && COUNTERPART_AFTER_RE.test(clause.slice(end))) continue;
       const before = clause.slice(0, m.index);
       if (NEGATION_RE.test(before.slice(-NEGATION_WINDOW)) || COMPARISON_RE.test(before)) continue;
-      if (FAMILY_CLAIM_IDS.includes(claim) && PREFIX_NEGATION_RE.test(before)) continue;
+      if (family && PREFIX_NEGATION_RE.test(before)) continue;
       if (HEALTH_GUARDED.has(claim) && HEALTH_RE.test(before.slice(-HEALTH_WINDOW))) continue;
       return m[0].slice(0, PHRASE_MAX);
     }
@@ -1140,8 +1187,12 @@ function findInClause(claim, clause, patterns) {
  * sources: [{label, kind, text}] in priority order. One entry per claim:
  * { claim, phrase, sources: [labels], confidence: 'stated-on-page' | 'stated-in-description' | 'from-image' }.
  */
-function detectClaimsFromSources(sources) {
-  const prepared = (sources || []).filter((s) => s && typeof s.text === 'string' && s.text).map((s) => ({ ...s, parts: clauses(s.text) }));
+function detectClaimsFromSources(sources, opts = {}) {
+  const brand = String((opts && opts.brand) || '').trim();
+  const brandRe = brand.length >= 3 ? new RegExp('(?<![\\p{L}\\p{N}])' + brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?![\\p{L}\\p{N}])', 'iu') : null;
+  // the first whole-word use of the brand in a source is a name, not a claim (claim families are left alone)
+  const maskBrand = (t) => (brandRe ? t.replace(brandRe, (m) => ' '.repeat(m.length)) : t);
+  const prepared = (sources || []).filter((s) => s && typeof s.text === 'string' && s.text).map((s) => ({ ...s, parts: clauses(s.text), brandParts: brandRe ? clauses(maskBrand(s.text)) : null }));
   const out = [];
   for (const [claim, patterns] of PATTERNS) {
     let phrase = null;
@@ -1149,7 +1200,7 @@ function detectClaimsFromSources(sources) {
     const kinds = [];
     for (const s of prepared) {
       let hit = null;
-      for (const c of s.parts) { hit = findInClause(claim, c, patterns); if (hit) break; }
+      for (const c of (FAMILY_CLAIM_IDS.includes(claim) || !s.brandParts ? s.parts : s.brandParts)) { hit = findInClause(claim, c, patterns); if (hit) break; }
       if (!hit) continue;
       // a plain "vegan" wins over "plant-based" found earlier (plant-based is capped at a note)
       if (!phrase || (claim === 'vegan' && /^plant/i.test(phrase) && !/^plant/i.test(hit))) phrase = hit;
@@ -1207,7 +1258,8 @@ const NUTRIENT_RES = Object.fromEntries(Object.entries(NUTRIENT_NAMES).map(([k, 
 const ENERGY_RE = /\b(?:energy|calories?)\s*(?:\(\s*(kcal|cal|kj)\s*\))?\s*[:\-]?\s*(\d{1,5}(?:\.\d{1,2})?)\s*(kcal|cal|kj)?\b/gi;
 const CHOLESTEROL_RE = /\bcholesterol\s*[:\-]?\s*(\d{1,4}(?:\.\d{1,3})?)\s*(mg|g)\b/gi;
 function basisOf(text, m) {
-  const win = text.slice(Math.max(0, m.index - 250), m.index + m[0].length + 250);
+  // a pack size ("Pack of 100g", "Net weight 100g") is not a per-100 or per-serving statement
+  const win = withoutPackSizes(text).slice(Math.max(0, m.index - 250), m.index + m[0].length + 250);
   return PER_100_RE.test(win) ? 'per-100' : PER_SERVING_RE.test(win) ? 'per-serving' : 'unknown';
 }
 /** Scans texts for the matches of one regex. Returns {value, basis} (per-100 preferred) or null. `read(m)` gives a number or NaN. */
@@ -1217,8 +1269,12 @@ function scan(texts, rx, read, max) {
     if (typeof t !== 'string') continue;
     const text = t.normalize('NFKC');
     rx.lastIndex = 0;
+    const units = unitsIn(text);
     let m;
     while ((m = rx.exec(text))) {
+      const end = m.index + m[0].length;
+      // "Palm Sugar 100g": the nutrient word is the end of a name, and a pack size is not an amount
+      if (units.some((u) => (u.kind === 'pack-size' && u.start < end && u.end > m.index) || (u.kind === 'named-sugar' && u.start <= m.index && u.end > m.index))) continue;
       const value = read(m);
       if (!(value >= 0 && value <= max)) continue;
       const basis = basisOf(text, m);
@@ -1359,6 +1415,35 @@ function readDetailRows(doc) {
   const seen = new Set();
   return rows.filter((r) => { const k = r.label.toLowerCase() + '|' + r.value.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
+// Low-trust A+ content (0.3.5): brand-story modules, carousels and sibling-comparison tables describe the brand or other products, not this one.
+const LOW_TRUST_SELECTOR = '#aplusBrandStory_feature_div, [id*="brandStory" i], [class*="brand-story" i], [class*="brandStory" i], [class*="carousel" i], [id*="compar" i], [class*="compar" i]';
+const LOW_TRUST_HEADING_RE = /^(?:from the brand|brand story|our story|explore more.*|shop the collection|shop (?:by|other) categor(?:y|ies)|our categories|more from.*|visit the store|compare.*|comparison.*|our (?:range|products|variants|flavou?rs|collection)|other (?:products|variants|flavou?rs))$/i;
+const MODULE_SELECTOR = '.aplus-module, [class*="aplus-module"], [class*="apm-"], [data-module-id], section';
+const COMPARISON_HEADER_RE = /\bper\b|serving|100|rda|%|nutri|amount|value|daily|\bqty\b/i;
+/** A table with 3 or more product columns and no nutrition-style header: a sibling-comparison table. A nutrition table ("Per 100 g", "Per serving", "%RDA") is never one. */
+function isComparisonTable(table) {
+  const rows = [...table.querySelectorAll('tr')];
+  if (!rows.length) return false;
+  const widest = Math.max(...rows.map((r) => r.querySelectorAll('th, td').length));
+  const header = [...rows[0].querySelectorAll('th, td')].map((c) => textOf(c, 200));
+  return widest - 1 >= 3 && !header.some((h) => COMPARISON_HEADER_RE.test(h));
+}
+/** Text of an A+ element without brand-story modules, carousels and sibling-comparison tables. */
+function aplusText(el, maxChars = MAX_SECTION_READ * 2) {
+  if (!el) return '';
+  const root = el.cloneNode(true);
+  const drop = (n) => { if (n && n !== root && root.contains(n) && n.parentNode) n.parentNode.removeChild(n); };
+  for (const n of root.querySelectorAll(LOW_TRUST_SELECTOR)) drop(n);
+  for (const h of root.querySelectorAll('h1, h2, h3, h4, h5, h6, .a-text-bold, strong')) {
+    if (!root.contains(h)) continue;
+    const t = textOf(h, 100).replace(/[:\s]+$/, '');
+    if (!t || t.length > 60 || !LOW_TRUST_HEADING_RE.test(t)) continue;
+    const mod = h.closest(MODULE_SELECTOR);
+    drop(mod && mod !== root && root.contains(mod) ? mod : h.parentNode !== root ? h.parentNode : h);
+  }
+  for (const tb of root.querySelectorAll('table')) if (root.contains(tb) && isComparisonTable(tb)) drop(tb);
+  return textOf(root, maxChars);
+}
 const NUTRITION_TABLE_SELECTOR = '#aplus table, #aplus_feature_div table, #aplusBatch table, .aplus-v2 table, [data-feature-name="aplus"] table, #productDescription table, #productDescription_feature_div table, table.a-keyvalue';
 const NUTRIENT_WORD_RE = /\b(?:protein|energy|calories?|fat|sugars?|sodium|fib(?:re|er)|cholesterol)\b/i;
 const MAX_NUTRITION_TABLES = 6;
@@ -1367,6 +1452,7 @@ function readNutritionTables(doc) {
   const out = [];
   for (const table of doc.querySelectorAll(NUTRITION_TABLE_SELECTOR)) {
     if (out.length >= MAX_NUTRITION_TABLES) break;
+    if (table.closest(LOW_TRUST_SELECTOR) || isComparisonTable(table)) continue;
     const text = textOf(table, 6000);
     if (NUTRIENT_WORD_RE.test(text)) out.push(clip(text, 4000));
   }
@@ -1462,13 +1548,18 @@ function readPage(doc, pathname, search) {
   }, null);
   const sectionTexts = [];
   const sectionByName = {};
+  let aplusClaimText = '';
   for (const [name, selectors] of SOURCES) {
     const text = safe(name, () => {
       const el = firstElement(doc, selectors);
       return el ? clip(textOf(el, MAX_SECTION_READ * 2), MAX_SECTION_READ) : '';
     }, '');
     sectionByName[name] = text;
-    if (text) sectionTexts.push(text);
+    if (name === 'aplus-text') {
+      // ingredients are read from the raw A+ text below; claims and nutrition read only the trusted part
+      aplusClaimText = text ? safe('aplus-filter', () => clip(aplusText(firstElement(doc, selectors)), MAX_SECTION_READ), text) : '';
+      if (aplusClaimText) sectionTexts.push(aplusClaimText);
+    } else if (text) sectionTexts.push(text);
     if (facts.ingredients.source) continue;
     const found = safe(name, () => extractIngredients(text), null);
     if (found) facts.ingredients = { text: found.text, source: name, truncated: found.truncated };
@@ -1493,7 +1584,7 @@ function readPage(doc, pathname, search) {
   }
   const desc = stripNonClaimText(sectionByName['product-description']);
   if (desc.trim()) cs.push({ label: 'Description', kind: 'description', text: desc });
-  const aplus = stripNonClaimText(sectionByName['aplus-text']);
+  const aplus = stripNonClaimText(aplusClaimText);
   if (aplus.trim()) cs.push({ label: 'A+ content', kind: 'aplus', text: aplus });
   const imp = importantClaimText(sectionByName['important-information']);
   if (imp.trim()) cs.push({ label: 'Important information', kind: 'important', text: imp });
@@ -1743,7 +1834,7 @@ function ocrIngredients(raw) {
 // ---- ingredient-diff ----
 // Word-level comparison of the ingredients text on the page with the ingredients read from the pack image. Pure functions.
 // Matching ignores case, punctuation, percentages, plurals and a few simple synonyms, and allows small spelling errors (OCR noise).
-const MAX_SHOWN = 12;
+const MAX_SHOWN = 50;
 const MIN_WORDS_TO_ALERT = 2;
 const SYNONYMS = { pista: 'pistachio', soya: 'soy', cashewnut: 'cashew', gur: 'jaggery', groundnut: 'peanut', capsicum: 'pepper' };
 const FILLER = new Set(['pure', 'dried', 'dry', 'natural', 'added', 'and', 'of', 'the', 'with', 'nut', 'nuts', 'powder', 'flavour', 'flavor', 'edible', 'refined', 'whole', 'fresh', 'organic', 'less', 'than', 'contains', 'per', 'total']);
@@ -2076,7 +2167,7 @@ function evaluateLab(c, base) {
 }
 /** Returns Result[]. An empty array means: show nothing. */
 function evaluate(facts) {
-  const detected = facts.claimSources && facts.claimSources.length ? detectClaimsFromSources(facts.claimSources) : detectPageClaims(facts.titleText, facts.bulletTexts).map((c) => ({ ...c, sources: [c.source === 'title' ? 'Title' : 'Bullets'], confidence: 'stated-on-page' }));
+  const detected = facts.claimSources && facts.claimSources.length ? detectClaimsFromSources(facts.claimSources, { brand: facts.brand }) : detectPageClaims(facts.titleText, facts.bulletTexts).map((c) => ({ ...c, sources: [c.source === 'title' ? 'Title' : 'Bullets'], confidence: 'stated-on-page' }));
   const claims = detected.filter((c) => c.claim !== 'no-refined-sugar');
   const results = [];
   for (const c of claims) {
@@ -2382,7 +2473,8 @@ const KIND_TEXT = {
 const SOURCE_TEXT = { 'important-information': 'Important information', 'product-description': 'Product description', 'aplus-text': 'A+ text', 'product-details': 'Product details', ocr: 'Pack image (OCR)' };
 const DISCLAIMER_TEXT = { disclaimer: STRINGS.disclaimer, 'disclaimer-pack': STRINGS.disclaimerPack, 'disclaimer-none': STRINGS.disclaimerNone };
 const SYMBOL = { mismatch: '!', note: 'i', info: 'i', 'cannot-check': '?', none: '\u2713' };
-const MAX_TERMS_SHOWN = 6;
+const MAX_TERMS_SHOWN = 3;
+const MAX_DIFF_SHOWN = 3;
 const ATTR_OK = /^(class|role|type|aria-[a-z-]+|data-cc-[a-z-]+|tabindex|open|for|id|name|value|maxlength|rows|checked)$/;
 const ATTR_DENY = /^(on.*|href|src|srcdoc|style)$/i;
 
@@ -2466,10 +2558,12 @@ function termParts(terms, withKind) {
     parts.push("'", { mark: t.text }, "'");
     if (withKind) parts.push(' (' + (KIND_TEXT[t.kind] || t.kind) + ')');
   });
-  if (terms.length > shown.length) parts.push(` and ${terms.length - shown.length} more`);
+  if (terms.length > shown.length) parts.push(` +${terms.length - shown.length} more`);
   return parts;
 }
 
+/** First 3 terms joined by "; ", then " +N more". */
+const diffList = (terms) => terms.slice(0, MAX_DIFF_SHOWN).join('; ') + (terms.length > MAX_DIFF_SHOWN ? ` +${terms.length - MAX_DIFF_SHOWN} more` : '');
 const flat = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.mark)).join('');
 const stripDot = (s) => String(s || '').replace(/\.\s*$/, '');
 const srcLabel = (r) => { const s = [...new Set(r.claimSources || [])]; return s.length ? ` (${s.join(', ')})` : ''; };
@@ -2801,8 +2895,8 @@ function compareView(doc, d, facts, ctx) {
     const none = !diff.onlyOnPack.length && !diff.onlyOnPage.length;
     d.appendChild(el(doc, 'p', { cls: 'small', text: none ? (cmp.partial ? STRINGS.partialRead : STRINGS.sameAsPack) : STRINGS.differs }));
     if (cmp.imageIndex && act.openImage) d.appendChild(button(doc, STRINGS.openImage, () => act.openImage(cmp.imageIndex)));
-    if (diff.onlyOnPack.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
-    if (diff.onlyOnPage.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
+    if (diff.onlyOnPack.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diffList(diff.onlyOnPack) }));
+    if (diff.onlyOnPage.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diffList(diff.onlyOnPage) }));
     if (cmp.imageIndex) d.appendChild(el(doc, 'p', { cls: 'small', text: `Pack text read from gallery image ${cmp.imageIndex}.` }));
     if (cmp.snippet) d.appendChild(el(doc, 'pre', { cls: 'snip', text: cmp.snippet }));
   } else {
@@ -2991,8 +3085,8 @@ function buildWrap(doc, results, facts, ctx, host, shadow, open) {
     const alert = el(doc, 'div', { cls: 'alert', attrs: { role: 'status' } });
     alert.appendChild(el(doc, 'p', { cls: 'msg', text: STRINGS.packDiffer }));
     alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.packDifferWhy }));
-    if (diff.onlyOnPack.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
-    if (diff.onlyOnPage.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
+    if (diff.onlyOnPack.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diffList(diff.onlyOnPack) }));
+    if (diff.onlyOnPage.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diffList(diff.onlyOnPage) }));
     if (ctx.compare.imageIndex) {
       alert.appendChild(el(doc, 'p', { cls: 'small', text: `Pack text read from gallery image ${ctx.compare.imageIndex}.` }));
       if (ctx.actions && ctx.actions.openImage) alert.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(ctx.compare.imageIndex)));

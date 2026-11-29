@@ -1,6 +1,8 @@
+import { isWholeWord, overlapsUnit } from './units.mjs';
 // Claim detection from the title and feature bullets. Pure functions.
 // Synonyms follow FSS Advertising and Claims Regs 2018 (Version IV, 14.12.2022) Schedule II:
 // Free = zero, no, without, negligible; Low = little, few, lite, light; High = rich; Source = source, provides, contains.
+// 0.3.5: claim words are read as whole units (src/units.mjs), range and counterpart mentions are skipped, and a brand name is not a claim.
 // This file is the extension's own detection code. The shared rules (src/vendor/rules.mjs) decide what a claim needs.
 const NM_FREE = String.raw`(?:zero|no|without|negligible|nil|free\s+(?:from|of))`;
 const NM_LOW = String.raw`(?:low|little|few|lite|light|contains?\s+a\s+small\s+amount\s+of|low\s+source\s+of)(?:\s+in)?`;
@@ -70,7 +72,12 @@ export const CLAIM_IDS = PATTERNS.map(([id]) => id);
 const NEGATION_RE = /\b(?:not|isn['\u2019]t|aren['\u2019]t|never)\b/i;
 // "non-vegan", "non organic", "un-natural": the prefix sits right before the claim word (claim families only)
 const PREFIX_NEGATION_RE = /\b(?:non|un)[\s-]*$/i;
-const COMPARISON_RE = /\b(?:unlike|compared\s+(?:to|with)|than|versus|vs\.?|instead\s+of|as\s+opposed\s+to|other\s+brands?|regular|ordinary)\b/i;
+const COMPARISON_RE = /\b(?:unlike|compared\s+(?:to|with)|than|versus|vs\.?|instead\s+of|as\s+opposed\s+to|other\s+brands?|regular|ordinary|alternative\s+to|substitute\s+for|replaces?|similar\s+to|just\s+like|tastes?\s+like)\b/i;
+// A clause that lists a range of products or flavours is not a claim about this product ("choose from ... varieties", "our range").
+const RANGE_CUE_RE = /\b(?:varieties|assorted|assortment|flavou?rs?\s+(?:include|like|such\s+as)|choose\s+(?:from|your)|pick\s+(?:from|your)|select\s+(?:from|your)|our\s+range|range\s+(?:of|includes?)|other\s+(?:flavou?rs?|varieties|variants))\b/i;
+// "sugar free or regular", "sugar free / regular": the claim is named next to its counterpart, so it describes a choice, not this product.
+const COUNTERPART_AFTER_RE = /^\s*(?:[,/&]|and|or|vs\.?)\s*(?:regular|normal|standard|classic|plain|sweetened)\b/i;
+const SUGAR_GROUP = new Set(['sugar-free', 'low-sugar', 'no-added-sugar']);
 const DISCLAIMER_RE = /\b(?:disclaimer|may\s+contain|actual\s+product|images?\s+(?:shown|for\s+illustration)|we\s+strive|also\s+available|available\s+in|variants?)\b/i;
 const HEALTH_RE = /\b(?:help(?:s|ing)?|maintain|support|promote|manage|reduc(?:e|es|ing)|lower(?:s|ing)?|control)\b/i;
 const HEALTH_GUARDED = new Set(['cholesterol', 'low-energy', 'low-fat', 'low-saturated-fat', 'low-sugar', 'low-sodium', 'very-low-sodium', 'low-gi']);
@@ -82,13 +89,18 @@ function clauses(text) {
   return String(text || '').normalize('NFKC').split(/(?<=[.;!?\n|\u2022])(?!\d)/).map((c) => c.trim()).filter(Boolean);
 }
 function findInClause(claim, clause, patterns) {
-  if (clause.endsWith('?') || DISCLAIMER_RE.test(clause)) return null;
+  if (clause.endsWith('?') || DISCLAIMER_RE.test(clause) || RANGE_CUE_RE.test(clause)) return null;
+  const family = FAMILY_CLAIM_IDS.includes(claim);
   for (const rx of patterns) {
     const g = new RegExp(rx.source, rx.flags.replace('g', '') + 'g');
     for (const m of clause.matchAll(g)) {
+      const end = m.index + m[0].length;
+      if (!isWholeWord(clause, m.index, end)) continue;
+      if (!family && SUGAR_GROUP.has(claim) && overlapsUnit(clause, m.index, end, ['named-sugar', 'sugar-compound'])) continue;
+      if (!family && COUNTERPART_AFTER_RE.test(clause.slice(end))) continue;
       const before = clause.slice(0, m.index);
       if (NEGATION_RE.test(before.slice(-NEGATION_WINDOW)) || COMPARISON_RE.test(before)) continue;
-      if (FAMILY_CLAIM_IDS.includes(claim) && PREFIX_NEGATION_RE.test(before)) continue;
+      if (family && PREFIX_NEGATION_RE.test(before)) continue;
       if (HEALTH_GUARDED.has(claim) && HEALTH_RE.test(before.slice(-HEALTH_WINDOW))) continue;
       return m[0].slice(0, PHRASE_MAX);
     }
@@ -99,8 +111,12 @@ function findInClause(claim, clause, patterns) {
  * sources: [{label, kind, text}] in priority order. One entry per claim:
  * { claim, phrase, sources: [labels], confidence: 'stated-on-page' | 'stated-in-description' | 'from-image' }.
  */
-export function detectClaimsFromSources(sources) {
-  const prepared = (sources || []).filter((s) => s && typeof s.text === 'string' && s.text).map((s) => ({ ...s, parts: clauses(s.text) }));
+export function detectClaimsFromSources(sources, opts = {}) {
+  const brand = String((opts && opts.brand) || '').trim();
+  const brandRe = brand.length >= 3 ? new RegExp('(?<![\\p{L}\\p{N}])' + brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?![\\p{L}\\p{N}])', 'iu') : null;
+  // the first whole-word use of the brand in a source is a name, not a claim (claim families are left alone)
+  const maskBrand = (t) => (brandRe ? t.replace(brandRe, (m) => ' '.repeat(m.length)) : t);
+  const prepared = (sources || []).filter((s) => s && typeof s.text === 'string' && s.text).map((s) => ({ ...s, parts: clauses(s.text), brandParts: brandRe ? clauses(maskBrand(s.text)) : null }));
   const out = [];
   for (const [claim, patterns] of PATTERNS) {
     let phrase = null;
@@ -108,7 +124,7 @@ export function detectClaimsFromSources(sources) {
     const kinds = [];
     for (const s of prepared) {
       let hit = null;
-      for (const c of s.parts) { hit = findInClause(claim, c, patterns); if (hit) break; }
+      for (const c of (FAMILY_CLAIM_IDS.includes(claim) || !s.brandParts ? s.parts : s.brandParts)) { hit = findInClause(claim, c, patterns); if (hit) break; }
       if (!hit) continue;
       // a plain "vegan" wins over "plant-based" found earlier (plant-based is capped at a note)
       if (!phrase || (claim === 'vegan' && /^plant/i.test(phrase) && !/^plant/i.test(hit))) phrase = hit;

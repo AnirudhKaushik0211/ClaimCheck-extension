@@ -1,3 +1,4 @@
+import { unitsIn, withoutPackSizes } from './units.mjs';
 // Quantity and nutrition parsing from page text. Never guesses: only a per-100 value is returned as comparable.
 
 const UNIT_MAP = {
@@ -35,7 +36,8 @@ const NUTRIENT_RES = Object.fromEntries(Object.entries(NUTRIENT_NAMES).map(([k, 
 const ENERGY_RE = /\b(?:energy|calories?)\s*(?:\(\s*(kcal|cal|kj)\s*\))?\s*[:\-]?\s*(\d{1,5}(?:\.\d{1,2})?)\s*(kcal|cal|kj)?\b/gi;
 const CHOLESTEROL_RE = /\bcholesterol\s*[:\-]?\s*(\d{1,4}(?:\.\d{1,3})?)\s*(mg|g)\b/gi;
 function basisOf(text, m) {
-  const win = text.slice(Math.max(0, m.index - 250), m.index + m[0].length + 250);
+  // a pack size ("Pack of 100g", "Net weight 100g") is not a per-100 or per-serving statement
+  const win = withoutPackSizes(text).slice(Math.max(0, m.index - 250), m.index + m[0].length + 250);
   return PER_100_RE.test(win) ? 'per-100' : PER_SERVING_RE.test(win) ? 'per-serving' : 'unknown';
 }
 /** Scans texts for the matches of one regex. Returns {value, basis} (per-100 preferred) or null. `read(m)` gives a number or NaN. */
@@ -45,8 +47,12 @@ function scan(texts, rx, read, max) {
     if (typeof t !== 'string') continue;
     const text = t.normalize('NFKC');
     rx.lastIndex = 0;
+    const units = unitsIn(text);
     let m;
     while ((m = rx.exec(text))) {
+      const end = m.index + m[0].length;
+      // "Palm Sugar 100g": the nutrient word is the end of a name, and a pack size is not an amount
+      if (units.some((u) => (u.kind === 'pack-size' && u.start < end && u.end > m.index) || (u.kind === 'named-sugar' && u.start <= m.index && u.end > m.index))) continue;
       const value = read(m);
       if (!(value >= 0 && value <= max)) continue;
       const basis = basisOf(text, m);

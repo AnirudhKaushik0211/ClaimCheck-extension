@@ -10,7 +10,7 @@
 
 **[Install](#install)** · **[See audit results](https://anirudhkaushik0211.github.io/ClaimCheck-audit/)** · [Rules](https://github.com/AnirudhKaushik0211/ClaimCheck-audit/blob/main/docs/RULES.md) · [Changelog](CHANGELOG.md)
 
-Chrome and Edge · Latest: 0.3.4 · Screenshots use invented products.
+Chrome and Edge · Latest: 0.3.5 · Screenshots use invented products.
 
 </div>
 
@@ -168,8 +168,10 @@ Test pages in `tests/fixtures/` are **synthetic**: invented products, brands and
 MIT for ClaimCheck. See `LICENSE`. Bundled third-party files keep their own licences.
 
 ## Version history
-Latest: 0.3.4. The full list is in [CHANGELOG.md](CHANGELOG.md).
+Latest: 0.3.5. The full list is in [CHANGELOG.md](CHANGELOG.md).
 
+###  0.3.5
+- **Fewer false claims from names and product lists.** A claim word inside a larger name ("palm sugar free", "sugarcane", "sugar crash", a brand called "Sugar Free"), a list of products ("choose from ... varieties", "sugar free or regular"), a brand-story or comparison block in A+ content, or a pack size ("Pack of 100g") is no longer read as a claim or a nutrition value. Long lists show the first 3 terms, then "+N more". Rules are unchanged; nothing new is sent anywhere.
 ###  0.3.4
 - **Popup links to the project website and GitHub.** The toolbar popup shows one small line under the button: "Project website · Source on GitHub · v0.3.4". No new permissions.
 ###  0.3.3

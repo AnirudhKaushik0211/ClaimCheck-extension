@@ -212,7 +212,7 @@ function evaluateLab(c, base) {
 }
 /** Returns Result[]. An empty array means: show nothing. */
 export function evaluate(facts) {
-  const detected = facts.claimSources && facts.claimSources.length ? detectClaimsFromSources(facts.claimSources) : detectPageClaims(facts.titleText, facts.bulletTexts).map((c) => ({ ...c, sources: [c.source === 'title' ? 'Title' : 'Bullets'], confidence: 'stated-on-page' }));
+  const detected = facts.claimSources && facts.claimSources.length ? detectClaimsFromSources(facts.claimSources, { brand: facts.brand }) : detectPageClaims(facts.titleText, facts.bulletTexts).map((c) => ({ ...c, sources: [c.source === 'title' ? 'Title' : 'Bullets'], confidence: 'stated-on-page' }));
   const claims = detected.filter((c) => c.claim !== 'no-refined-sugar');
   const results = [];
   for (const c of claims) {

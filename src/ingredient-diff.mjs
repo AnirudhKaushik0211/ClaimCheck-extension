@@ -1,6 +1,6 @@
 // Word-level comparison of the ingredients text on the page with the ingredients read from the pack image. Pure functions.
 // Matching ignores case, punctuation, percentages, plurals and a few simple synonyms, and allows small spelling errors (OCR noise).
-const MAX_SHOWN = 12;
+const MAX_SHOWN = 50;
 const MIN_WORDS_TO_ALERT = 2;
 const SYNONYMS = { pista: 'pistachio', soya: 'soy', cashewnut: 'cashew', gur: 'jaggery', groundnut: 'peanut', capsicum: 'pepper' };
 const FILLER = new Set(['pure', 'dried', 'dry', 'natural', 'added', 'and', 'of', 'the', 'with', 'nut', 'nuts', 'powder', 'flavour', 'flavor', 'edible', 'refined', 'whole', 'fresh', 'organic', 'less', 'than', 'contains', 'per', 'total']);

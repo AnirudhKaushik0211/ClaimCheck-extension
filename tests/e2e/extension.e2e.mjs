@@ -385,7 +385,7 @@ for (const channel of CHANNELS) {
       assert.match(download.suggestedFilename(), /^claimcheck-feedback-\d{4}-\d{2}-\d{2}\.json$/);
       const data = JSON.parse(readFileSync(await download.path(), 'utf8'));
       assert.equal(data.schema, 'claimcheck-feedback/2');
-      assert.equal(data.extensionVersion, '0.3.4');
+      assert.equal(data.extensionVersion, '0.3.5');
       assert.equal(data.rulesSource.source, 'off-claims');
       assert.match(data.rulesSource.commit, /^[0-9a-f]{40}$/);
       assert.equal(data.records.length, 1);

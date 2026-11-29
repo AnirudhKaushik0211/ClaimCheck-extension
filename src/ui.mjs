@@ -79,7 +79,8 @@ const KIND_TEXT = {
 const SOURCE_TEXT = { 'important-information': 'Important information', 'product-description': 'Product description', 'aplus-text': 'A+ text', 'product-details': 'Product details', ocr: 'Pack image (OCR)' };
 const DISCLAIMER_TEXT = { disclaimer: STRINGS.disclaimer, 'disclaimer-pack': STRINGS.disclaimerPack, 'disclaimer-none': STRINGS.disclaimerNone };
 const SYMBOL = { mismatch: '!', note: 'i', info: 'i', 'cannot-check': '?', none: '\u2713' };
-const MAX_TERMS_SHOWN = 6;
+const MAX_TERMS_SHOWN = 3;
+const MAX_DIFF_SHOWN = 3;
 const ATTR_OK = /^(class|role|type|aria-[a-z-]+|data-cc-[a-z-]+|tabindex|open|for|id|name|value|maxlength|rows|checked)$/;
 const ATTR_DENY = /^(on.*|href|src|srcdoc|style)$/i;
 
@@ -163,10 +164,12 @@ function termParts(terms, withKind) {
     parts.push("'", { mark: t.text }, "'");
     if (withKind) parts.push(' (' + (KIND_TEXT[t.kind] || t.kind) + ')');
   });
-  if (terms.length > shown.length) parts.push(` and ${terms.length - shown.length} more`);
+  if (terms.length > shown.length) parts.push(` +${terms.length - shown.length} more`);
   return parts;
 }
 
+/** First 3 terms joined by "; ", then " +N more". */
+const diffList = (terms) => terms.slice(0, MAX_DIFF_SHOWN).join('; ') + (terms.length > MAX_DIFF_SHOWN ? ` +${terms.length - MAX_DIFF_SHOWN} more` : '');
 const flat = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.mark)).join('');
 const stripDot = (s) => String(s || '').replace(/\.\s*$/, '');
 const srcLabel = (r) => { const s = [...new Set(r.claimSources || [])]; return s.length ? ` (${s.join(', ')})` : ''; };
@@ -498,8 +501,8 @@ function compareView(doc, d, facts, ctx) {
     const none = !diff.onlyOnPack.length && !diff.onlyOnPage.length;
     d.appendChild(el(doc, 'p', { cls: 'small', text: none ? (cmp.partial ? STRINGS.partialRead : STRINGS.sameAsPack) : STRINGS.differs }));
     if (cmp.imageIndex && act.openImage) d.appendChild(button(doc, STRINGS.openImage, () => act.openImage(cmp.imageIndex)));
-    if (diff.onlyOnPack.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
-    if (diff.onlyOnPage.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
+    if (diff.onlyOnPack.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diffList(diff.onlyOnPack) }));
+    if (diff.onlyOnPage.length) d.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diffList(diff.onlyOnPage) }));
     if (cmp.imageIndex) d.appendChild(el(doc, 'p', { cls: 'small', text: `Pack text read from gallery image ${cmp.imageIndex}.` }));
     if (cmp.snippet) d.appendChild(el(doc, 'pre', { cls: 'snip', text: cmp.snippet }));
   } else {
@@ -688,8 +691,8 @@ function buildWrap(doc, results, facts, ctx, host, shadow, open) {
     const alert = el(doc, 'div', { cls: 'alert', attrs: { role: 'status' } });
     alert.appendChild(el(doc, 'p', { cls: 'msg', text: STRINGS.packDiffer }));
     alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.packDifferWhy }));
-    if (diff.onlyOnPack.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diff.onlyOnPack.join('; ') }));
-    if (diff.onlyOnPage.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diff.onlyOnPage.join('; ') }));
+    if (diff.onlyOnPack.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPack + ' ' + diffList(diff.onlyOnPack) }));
+    if (diff.onlyOnPage.length) alert.appendChild(el(doc, 'p', { cls: 'small', text: STRINGS.onPage + ' ' + diffList(diff.onlyOnPage) }));
     if (ctx.compare.imageIndex) {
       alert.appendChild(el(doc, 'p', { cls: 'small', text: `Pack text read from gallery image ${ctx.compare.imageIndex}.` }));
       if (ctx.actions && ctx.actions.openImage) alert.appendChild(button(doc, STRINGS.openImage, () => ctx.actions.openImage(ctx.compare.imageIndex)));

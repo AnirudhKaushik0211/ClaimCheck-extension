@@ -100,6 +100,35 @@ export function readDetailRows(doc) {
   const seen = new Set();
   return rows.filter((r) => { const k = r.label.toLowerCase() + '|' + r.value.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
+// Low-trust A+ content (0.3.5): brand-story modules, carousels and sibling-comparison tables describe the brand or other products, not this one.
+const LOW_TRUST_SELECTOR = '#aplusBrandStory_feature_div, [id*="brandStory" i], [class*="brand-story" i], [class*="brandStory" i], [class*="carousel" i], [id*="compar" i], [class*="compar" i]';
+const LOW_TRUST_HEADING_RE = /^(?:from the brand|brand story|our story|explore more.*|shop the collection|shop (?:by|other) categor(?:y|ies)|our categories|more from.*|visit the store|compare.*|comparison.*|our (?:range|products|variants|flavou?rs|collection)|other (?:products|variants|flavou?rs))$/i;
+const MODULE_SELECTOR = '.aplus-module, [class*="aplus-module"], [class*="apm-"], [data-module-id], section';
+const COMPARISON_HEADER_RE = /\bper\b|serving|100|rda|%|nutri|amount|value|daily|\bqty\b/i;
+/** A table with 3 or more product columns and no nutrition-style header: a sibling-comparison table. A nutrition table ("Per 100 g", "Per serving", "%RDA") is never one. */
+export function isComparisonTable(table) {
+  const rows = [...table.querySelectorAll('tr')];
+  if (!rows.length) return false;
+  const widest = Math.max(...rows.map((r) => r.querySelectorAll('th, td').length));
+  const header = [...rows[0].querySelectorAll('th, td')].map((c) => textOf(c, 200));
+  return widest - 1 >= 3 && !header.some((h) => COMPARISON_HEADER_RE.test(h));
+}
+/** Text of an A+ element without brand-story modules, carousels and sibling-comparison tables. */
+export function aplusText(el, maxChars = MAX_SECTION_READ * 2) {
+  if (!el) return '';
+  const root = el.cloneNode(true);
+  const drop = (n) => { if (n && n !== root && root.contains(n) && n.parentNode) n.parentNode.removeChild(n); };
+  for (const n of root.querySelectorAll(LOW_TRUST_SELECTOR)) drop(n);
+  for (const h of root.querySelectorAll('h1, h2, h3, h4, h5, h6, .a-text-bold, strong')) {
+    if (!root.contains(h)) continue;
+    const t = textOf(h, 100).replace(/[:\s]+$/, '');
+    if (!t || t.length > 60 || !LOW_TRUST_HEADING_RE.test(t)) continue;
+    const mod = h.closest(MODULE_SELECTOR);
+    drop(mod && mod !== root && root.contains(mod) ? mod : h.parentNode !== root ? h.parentNode : h);
+  }
+  for (const tb of root.querySelectorAll('table')) if (root.contains(tb) && isComparisonTable(tb)) drop(tb);
+  return textOf(root, maxChars);
+}
 const NUTRITION_TABLE_SELECTOR = '#aplus table, #aplus_feature_div table, #aplusBatch table, .aplus-v2 table, [data-feature-name="aplus"] table, #productDescription table, #productDescription_feature_div table, table.a-keyvalue';
 const NUTRIENT_WORD_RE = /\b(?:protein|energy|calories?|fat|sugars?|sodium|fib(?:re|er)|cholesterol)\b/i;
 const MAX_NUTRITION_TABLES = 6;
@@ -108,6 +137,7 @@ export function readNutritionTables(doc) {
   const out = [];
   for (const table of doc.querySelectorAll(NUTRITION_TABLE_SELECTOR)) {
     if (out.length >= MAX_NUTRITION_TABLES) break;
+    if (table.closest(LOW_TRUST_SELECTOR) || isComparisonTable(table)) continue;
     const text = textOf(table, 6000);
     if (NUTRIENT_WORD_RE.test(text)) out.push(clip(text, 4000));
   }
@@ -203,13 +233,18 @@ export function readPage(doc, pathname, search) {
   }, null);
   const sectionTexts = [];
   const sectionByName = {};
+  let aplusClaimText = '';
   for (const [name, selectors] of SOURCES) {
     const text = safe(name, () => {
       const el = firstElement(doc, selectors);
       return el ? clip(textOf(el, MAX_SECTION_READ * 2), MAX_SECTION_READ) : '';
     }, '');
     sectionByName[name] = text;
-    if (text) sectionTexts.push(text);
+    if (name === 'aplus-text') {
+      // ingredients are read from the raw A+ text below; claims and nutrition read only the trusted part
+      aplusClaimText = text ? safe('aplus-filter', () => clip(aplusText(firstElement(doc, selectors)), MAX_SECTION_READ), text) : '';
+      if (aplusClaimText) sectionTexts.push(aplusClaimText);
+    } else if (text) sectionTexts.push(text);
     if (facts.ingredients.source) continue;
     const found = safe(name, () => extractIngredients(text), null);
     if (found) facts.ingredients = { text: found.text, source: name, truncated: found.truncated };
@@ -234,7 +269,7 @@ export function readPage(doc, pathname, search) {
   }
   const desc = stripNonClaimText(sectionByName['product-description']);
   if (desc.trim()) cs.push({ label: 'Description', kind: 'description', text: desc });
-  const aplus = stripNonClaimText(sectionByName['aplus-text']);
+  const aplus = stripNonClaimText(aplusClaimText);
   if (aplus.trim()) cs.push({ label: 'A+ content', kind: 'aplus', text: aplus });
   const imp = importantClaimText(sectionByName['important-information']);
   if (imp.trim()) cs.push({ label: 'Important information', kind: 'important', text: imp });

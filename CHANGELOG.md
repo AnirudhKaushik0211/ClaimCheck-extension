@@ -1,4 +1,18 @@
 # Changelog
+## 0.3.5
+Text-parsing fixes ported from ListingCheck 0.3.2, so a claim word inside a larger name or a list of products is no longer read as a claim about this product. Local text and OCR only; no new network calls, no new permission, no new buttons. The shared rules (src/vendor/rules.mjs, sha256 c2c05b10...) are unchanged.
+### Changed
+- Whole-unit reading (new src/units.mjs). "Palm sugar free", "jaggery sugar free", "sugarcane", "sugar alcohols", "sugar crash" and "sugar-coated" no longer give a sugar-free, low-sugar or no-added-sugar claim. A claim phrase must be a whole word.
+- Collective and range mentions are skipped: "choose from no sugar, jaggery and honey varieties", "in our range", "sugar free or regular", "sugar free / regular". More comparison words are recognised: "alternative to", "substitute for", "replaces", "similar to", "just like", "tastes like".
+- Low-trust A+ content: brand-story modules, carousels and sibling-comparison tables are ignored for claims and nutrition. A plain A+ paragraph and a real nutrition table ("Per 100 g", "Per serving") are still read, and ingredients are still read from A+.
+- Numbers attached to units are not nutrition values: "Palm Sugar 100g" gives no sugars value, and "Pack of 100g" or "Net weight 100g" no longer makes a value per 100 g or per serving.
+- A brand name that contains a claim word (for example the brand "Sugar Free") is a name, not a sugar-free claim, for non-family claims. Vegan, natural, pure, fresh, provenance and organic are unchanged, and organic is still "cannot check".
+- Long lists show the first 3 terms, then "+N more" (was 6 terms and "and N more"). The page-vs-pack difference lists use the same form.
+### Not applicable or not adopted
+- Colour name, size chart, size dropdown, UK/EU size and W x L items: ClaimCheck reads no colours or sizes.
+- Child-ASIN vs parent text: not adopted. ClaimCheck has no variant dimension, and it already stays silent when the item's own text is missing.
+### Tests
+- New unit tests for each rule, with false-positive and true-positive cases, and two regression fixtures modelled on Farmley B0BSXC1Z63 and palm sugar B09QJLH2QD (titles real, everything else invented).
 ## 0.3.4
 The toolbar popup now links to the project website and GitHub, with the version number. No new permissions; no change to checks or rules.
 ### Added

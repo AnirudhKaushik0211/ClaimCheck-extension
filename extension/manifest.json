@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ClaimCheck for Amazon.in",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Compares food label claims on Amazon.in product pages with the ingredients on the same page. Runs only on your device.",
   "minimum_chrome_version": "109",
   "permissions": [
