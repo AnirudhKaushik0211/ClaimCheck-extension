@@ -10,7 +10,7 @@
 
 **[Install](#install)** · **[See audit results](https://anirudhkaushik0211.github.io/ClaimCheck-audit/)** · [Rules](https://github.com/AnirudhKaushik0211/ClaimCheck-audit/blob/main/docs/RULES.md) · [Changelog](CHANGELOG.md)
 
-Chrome and Edge · Latest: 0.3.3 · Screenshots use invented products.
+Chrome and Edge · Latest: 0.3.4 · Screenshots use invented products.
 
 </div>
 
@@ -168,8 +168,10 @@ Test pages in `tests/fixtures/` are **synthetic**: invented products, brands and
 MIT for ClaimCheck. See `LICENSE`. Bundled third-party files keep their own licences.
 
 ## Version history
-Latest: 0.3.3. The full list is in [CHANGELOG.md](CHANGELOG.md).
+Latest: 0.3.4. The full list is in [CHANGELOG.md](CHANGELOG.md).
 
+###  0.3.4
+- **Popup links to the project website and GitHub.** The toolbar popup shows one small line under the button: "Project website · Source on GitHub · v0.3.4". No new permissions.
 ###  0.3.3
 
 - **Clearer finding messages: label says X vs page shows Y, with the rule in one line.** Each finding now reads "Label says 'Natural' (Title) — but this is a composite food with 25 ingredients.", then the rule in plain words, then "Check the pack photo." with one caveat when it applies (description-only or OCR). The generic "may have an explanation" sentence is gone. Rules are unchanged.

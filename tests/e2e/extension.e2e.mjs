@@ -385,7 +385,7 @@ for (const channel of CHANNELS) {
       assert.match(download.suggestedFilename(), /^claimcheck-feedback-\d{4}-\d{2}-\d{2}\.json$/);
       const data = JSON.parse(readFileSync(await download.path(), 'utf8'));
       assert.equal(data.schema, 'claimcheck-feedback/2');
-      assert.equal(data.extensionVersion, '0.3.3');
+      assert.equal(data.extensionVersion, '0.3.4');
       assert.equal(data.rulesSource.source, 'off-claims');
       assert.match(data.rulesSource.commit, /^[0-9a-f]{40}$/);
       assert.equal(data.records.length, 1);
@@ -396,6 +396,8 @@ for (const channel of CHANNELS) {
       const pop = await b.ctx.newPage();
       await pop.goto(`chrome-extension://${b.id}/popup.html`);
       assert.match(await pop.innerText('body'), /Nothing is sent anywhere\. .*downloads the product's own pack images/);
+      const hrefs = await pop.locator('#links a').evaluateAll((as) => as.map((a) => [a.textContent, a.href, a.target, a.rel]));
+      assert.deepEqual(hrefs, [['Project website', 'https://anirudhkaushik0211.github.io/ClaimCheck-audit/', '_blank', 'noopener noreferrer'], ['Source on GitHub', 'https://github.com/AnirudhKaushik0211/ClaimCheck-extension', '_blank', 'noopener noreferrer']]);
       await pop.close(); await opt.close();
     });
     test('claim families: vegan with whey and natural composite are an apparent inconsistency; organic is cannot check', async (t) => {

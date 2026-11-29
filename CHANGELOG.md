@@ -1,4 +1,8 @@
 # Changelog
+## 0.3.4
+The toolbar popup now links to the project website and GitHub, with the version number. No new permissions; no change to checks or rules.
+### Added
+- Popup links to the project website and GitHub: one small muted line under the feedback button, "Project website · Source on GitHub · v0.3.4". Links open in a new tab, only the two project URLs are allowed, and they work with the keyboard.
 ## 0.3.3
 Clearer finding messages: label says X vs page shows Y, with the rule in one line. Copy and panel text only; the shared rules (src/vendor/rules.mjs) are unchanged.
 ### Changed

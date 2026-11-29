@@ -9,7 +9,7 @@ const m = JSON.parse(readFileSync(join(ROOT, 'extension/manifest.json'), 'utf8')
 test('MV3 with the documented permissions only', () => {
   assert.equal(m.manifest_version, 3);
   assert.equal(typeof m.name, 'string');
-  assert.equal(m.version, '0.3.3');
+  assert.equal(m.version, '0.3.4');
   assert.deepEqual(m.permissions, ['storage', 'offscreen']);
   assert.deepEqual(m.host_permissions, ['https://m.media-amazon.com/images/*']);
   assert.deepEqual(m.background, { service_worker: 'background.js' });

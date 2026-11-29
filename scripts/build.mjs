@@ -14,7 +14,7 @@ export const BUNDLES = {
   'background.js': { modules: ['urls', 'image-allow', 'ocr-config', 'background'], entry: 'initBackground();' },
   'offscreen.js': { modules: ['ocr-config', 'image-allow', 'ocr-image-loader', 'ocr-engine', 'pack-nutrition', 'ocr-hits', 'offscreen'], entry: 'initOffscreen();' },
   'options.js': { modules: ['text', 'feedback-schema', 'options'], entry: 'initOptions(BUILD_INFO);' },
-  'popup.js': { modules: ['popup'], entry: 'initPopup();' }
+  'popup.js': { modules: ['popup'], entry: 'initPopup(BUILD_INFO);' }
 };
 export const BANNED = ['innerHTML', 'outerHTML', 'insertAdjacent', 'document.write', 'eval(', 'new Function', 'fetch(', 'XMLHttpRequest', 'sendBeacon', 'WebSocket', 'importScripts', 'document.cookie', 'localStorage', 'sessionStorage'];
 

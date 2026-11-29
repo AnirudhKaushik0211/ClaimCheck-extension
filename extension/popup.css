@@ -1,3 +1,6 @@
 body { font: 13px/1.45 system-ui, sans-serif; margin: 12px; width: 280px; color: #1a1a1a; }
 h1 { font-size: 15px; margin: 0 0 6px; }
 button { font: inherit; }
+.links { margin: 10px 0 0; font-size: 11px; color: #5f6368; }
+.links a { color: #1a56b0; text-decoration: underline; border-radius: 2px; }
+.links a:focus-visible, button:focus-visible { outline: 2px solid #1a56b0; outline-offset: 2px; }
